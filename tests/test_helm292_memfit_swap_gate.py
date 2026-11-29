@@ -482,7 +482,7 @@ def test_danger_and_recovery_lines(ns):
 
 
 def test_candidates_largest_then_longest_idle_never_protected_inflight_or_tiny(ns):
-    now = time.monotonic()
+    now = float(round(time.monotonic()))   # HELM-494: whole-second base, as HELM-430: with a fractional t0, (t0+21)-(t0+1) can be 19.999... < SUSTAIN_S
     ns["_memfit_note_use"](HEAVY, 5, now=now - 600)
     ns["_memfit_note_use"]("big", 5, now=now - 100)
     ns["_memfit_note_use"](GEMMA, 5, now=now - 5)          # recently used -> skipped
@@ -511,7 +511,7 @@ def _tick(ns, oll, memstat, now):
 
 
 def test_relief_fires_after_sustain_unloads_largest_holds_then_releases(ns):
-    t0 = time.monotonic()
+    t0 = float(round(time.monotonic()))   # HELM-494: whole-second base, as HELM-430: with a fractional t0, (t0+21)-(t0+1) can be 19.999... < SUSTAIN_S
     oll = _Ollama({MAIN: {HEAVY: 22 * GB, GEMMA: 17 * GB}, POOL_EMBED: {QWEN_EMB: int(2.7 * GB)},
                    CH2: {HARRIER: int(2.7 * GB)}, POOL_TINY: {TINY: 7 * GB}}, mem_available=5 * GB)
     ns["_memfit_note_use"](HEAVY, 5, now=t0 - 600)
@@ -554,7 +554,7 @@ def test_relief_fires_after_sustain_unloads_largest_holds_then_releases(ns):
 
 
 def test_relief_episode_cap_disabled_and_telegram_opt_in(ns):
-    t0 = time.monotonic()
+    t0 = float(round(time.monotonic()))   # HELM-494: whole-second base, as HELM-430: with a fractional t0, (t0+21)-(t0+1) can be 19.999... < SUSTAIN_S
     oll = _Ollama({MAIN: {"a": 1 * GB, "b": 1 * GB, "c": 1 * GB}}, mem_available=1 * GB)
     ns["_conf"]["HELM_MEMRELIEF_MAX_PER_EPISODE"] = "2"
     ns["_conf"]["HELM_MEMRELIEF_TELEGRAM"] = "true"
@@ -573,7 +573,7 @@ def test_relief_episode_cap_disabled_and_telegram_opt_in(ns):
 
 
 def test_relief_fault_is_counted_logged_and_sampler_survives(ns):
-    t0 = time.monotonic()
+    t0 = float(round(time.monotonic()))   # HELM-494: whole-second base, as HELM-430: with a fractional t0, (t0+21)-(t0+1) can be 19.999... < SUSTAIN_S
     danger = _memstat(swap_free=0.0, psi_some=50.0, avail=1.0)
 
     def fetch(url):
@@ -804,7 +804,7 @@ def test_fn2_loop_errors_are_logged_counted_and_visible(ns):
 def test_fn2_tick_fault_surfaces_as_loop_last_error(ns):
     danger = _memstat(swap_free=0.0, psi_some=50.0, avail=1.0)
     ns["_memstat_latest"] = lambda **k: danger
-    t0 = time.monotonic()
+    t0 = float(round(time.monotonic()))   # HELM-494: whole-second base, as HELM-430: with a fractional t0, (t0+21)-(t0+1) can be 19.999... < SUSTAIN_S
     ns["_memrelief_loop_once"](t0)
     ns["_memfit_loaded"] = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("ps boom"))
     assert ns["_memrelief_loop_once"](t0 + 21) == "fault"
@@ -963,7 +963,7 @@ def test_review_f8_half_filled_memstat_counts_gates_unavailable(ns):
 
 
 def test_review_f9_exhausted_logged_once_per_episode(ns):
-    t0 = time.monotonic()
+    t0 = float(round(time.monotonic()))   # HELM-494: whole-second base, as HELM-430: with a fractional t0, (t0+21)-(t0+1) can be 19.999... < SUSTAIN_S
     oll = _Ollama({MAIN: {"a": 1 * GB, "b": 1 * GB}}, mem_available=1 * GB)
     ns["_conf"]["HELM_MEMRELIEF_MAX_PER_EPISODE"] = "1"
     danger = _memstat(swap_free=0.0, psi_some=50.0, avail=1.0)

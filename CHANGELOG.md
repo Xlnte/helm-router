@@ -18,6 +18,9 @@ Follow-ups from the 4.0 release review.
   `ops/`, `sql/`, `scripts/` and `deploy/ollama-pools/` are; `SECURITY.md` (private vulnerability reporting);
   a glossary of deployment names in `docs/README.md`; `pyproject.toml` authors and URLs; `module.yaml` labelled as
   the reference deployment's registry manifest; INSTALL section 6 lists every variable the unit sets.
+- Tests: the memory-relief tests use a whole-second base time (as HELM-430). With a fractional `t0`,
+  `(t0+21)-(t0+1)` can be 19.999... and miss the 20 s sustain; GitHub runners (small clock values) hit it about
+  2.4% of the time.
 
 ## 4.0 (20261129) - first public release
 
