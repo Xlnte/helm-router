@@ -1,13 +1,16 @@
 """
 HELM Monitor — configuration loader.
-Loads from /srv/helm/.env and environment variables.
+Loads from <install dir>/.env (HELM_MONITOR_ENV_FILE) and environment variables.
 All config access goes through this module.
 """
 
 import os
 from pathlib import Path
 
-_ENV_FILE = Path(os.environ.get("HELM_MONITOR_ENV_FILE", "/srv/helm/.env"))  # HELM-320: env-driven, same default
+# HELM-494 L3: defaults live under the install directory (the parent of helm_monitor/), not a fixed path.
+_HELM_HOME = Path(__file__).resolve().parent.parent
+_DEFAULT_DB_PATH = str(_HELM_HOME / "data" / "helm_monitoring.sqlite3")
+_ENV_FILE = Path(os.environ.get("HELM_MONITOR_ENV_FILE") or (_HELM_HOME / ".env"))  # HELM-320: env-driven
 _loaded = False
 
 
@@ -37,7 +40,7 @@ def _get(key: str, default: str = "") -> str:
 
 
 # --- Required ---
-DB_PATH = property(lambda self: _get("HELM_DB_PATH", "/srv/helm/data/helm_monitoring.sqlite3"))
+DB_PATH = property(lambda self: _get("HELM_DB_PATH", _DEFAULT_DB_PATH))
 PRESIDENT_TG_CHAT_ID = property(lambda self: _get("HELM_PRESIDENT_TG_CHAT_ID", ""))
 ALERT_INCREMENT_USD = property(lambda self: float(_get("HELM_OR_ALERT_INCREMENT_USD", "5")))
 
@@ -47,7 +50,7 @@ class Config:
 
     @property
     def db_path(self) -> str:
-        return _get("HELM_DB_PATH", "/srv/helm/data/helm_monitoring.sqlite3")
+        return _get("HELM_DB_PATH", _DEFAULT_DB_PATH)
 
     @property
     def president_tg_chat_id(self) -> str:

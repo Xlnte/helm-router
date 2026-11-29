@@ -2,20 +2,34 @@
 matters for safety disables search and is reported in ``errors`` (logged by the ctx builder)."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
+
+from .. import config_paths
 
 MODES = ("off", "guard_only", "canary", "open")
 _GUARD_DEFAULTS = {"model_a": "helm/small", "model_b": "helm/large", "priority_cap": 3, "timeout_s": 4,
                    "verdict_cache_ttl_s": 3600, "verdict_cache_max": 2048, "max_query_chars": 300,
                    "max_query_words": 32,
                    # HELM-343 FILE-3: was <secrets-dir>/... (0700 <operator>; helm-proxy runs as <service-user>, so
-                   # B0 rule 7 was skipped invisibly). /srv/helm/config is group <service-group> (<service-user> is a member).
-                   "denylist_file": "/srv/helm/config/helm-search-denylist.sha256",
+                   # B0 rule 7 was skipped invisibly). The config dir is readable by <service-user>.
+                   # HELM-494 L2: "denylist_file" is filled by _guard_defaults() from HELM_CONFIG_DIR.
                    # lower-case host / tailnet / address fragments B0 refuses as tenant tokens (operator-specific)
                    "tenant_tokens": []}
 _VERIFY_DEFAULTS = {"crosscheck": "searxng", "judge_model": "helm/small", "judge_timeout_s": 5,
                     "title_jaccard_min": 0.5}
-_AUDIT_DEFAULTS = {"plaintext_file": "/var/log/helm/search-refused.jsonl", "retention_days": 14}
+_AUDIT_DEFAULTS = {"retention_days": 14}   # HELM-494 L2: "plaintext_file" is filled by _audit_defaults() beside HELM_LOG
+
+
+def _guard_defaults() -> dict:
+    """Guard defaults with the denylist path under the CURRENT HELM_CONFIG_DIR (read per call, not at import)."""
+    return {**_GUARD_DEFAULTS,
+            "denylist_file": os.path.join(config_paths.config_dir(), "helm-search-denylist.sha256")}
+
+
+def _audit_defaults() -> dict:
+    """Audit defaults with the refused-query file beside the CURRENT HELM_LOG."""
+    return {**_AUDIT_DEFAULTS, "plaintext_file": os.path.join(config_paths.log_dir(), "search-refused.jsonl")}
 
 
 @dataclass(frozen=True)
@@ -28,9 +42,9 @@ class SearchConfig:
     n_max: int = 10
     deadline_s: float = 40.0
     providers: dict = field(default_factory=dict)
-    guard: dict = field(default_factory=lambda: dict(_GUARD_DEFAULTS))
+    guard: dict = field(default_factory=_guard_defaults)
     verify: dict = field(default_factory=lambda: dict(_VERIFY_DEFAULTS))
-    refused_audit: dict = field(default_factory=lambda: dict(_AUDIT_DEFAULTS))
+    refused_audit: dict = field(default_factory=_audit_defaults)
     respect_sovereignty_block: bool = False   # operator Q1 20261101: search is open to blocked callers
     errors: tuple = ()
 
@@ -58,7 +72,7 @@ def _audit_cfg(raw) -> dict:
     """HELM-343 FILE-4: an EXPLICIT ``plaintext_file: null`` (or ``false``/``""``) DISABLES the refused-query
     audit. ``_merge`` drops None values (so null used to fall back to the default path); this key is the one
     place where null must mean "off", not "default"."""
-    out = _merge(raw, _AUDIT_DEFAULTS)
+    out = _merge(raw, _audit_defaults())
     if isinstance(raw, dict) and "plaintext_file" in raw and raw["plaintext_file"] in (None, False, ""):
         out["plaintext_file"] = ""
     return out
@@ -75,7 +89,7 @@ def parse_search_config(raw) -> SearchConfig:
     if mode not in MODES:
         errors.append(f"unknown mode {mode!r}; forced off")
         mode, enabled = "off", False
-    guard = _merge(raw.get("guard"), _GUARD_DEFAULTS)
+    guard = _merge(raw.get("guard"), _guard_defaults())
     tt = guard.get("tenant_tokens")
     if tt is not None and not isinstance(tt, (list, tuple)):
         errors.append("guard.tenant_tokens is not a list; ignored")

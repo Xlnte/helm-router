@@ -22,6 +22,7 @@ import pytest
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO))
 from lib import helm_lounge as hl  # noqa: E402
+from _proxy_paths import add_proxy_paths  # noqa: E402
 
 _SRC = _REPO / "helm-proxy-v2.py"
 _TREE = ast.parse(_SRC.read_text())
@@ -36,6 +37,7 @@ def _fn(tree, name, cls=None):
 
 
 def _exec(ns, nodes):
+    add_proxy_paths(ns)  # HELM-494: names the path defaults read
     exec(compile(ast.Module(body=list(nodes), type_ignores=[]), str(_SRC), "exec"), ns)  # noqa: S102
     return ns
 

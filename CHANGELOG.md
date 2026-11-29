@@ -1,5 +1,24 @@
 # HELM changelog
 
+## 4.1 (20261129) - paths follow the install (HELM-494)
+
+Follow-ups from the 4.0 release review.
+
+- **The proxy imports from its own directory.** Both `sys.path.insert(0, "/srv/helm")` lines are gone; the directory
+  of `helm-proxy-v2.py` goes first on `sys.path`. Another HELM checkout at `/srv/helm` can no longer shadow `lib/`
+  or `helm_monitor/`.
+- **Defaults derive from the install, not the reference machine.** The config directory default is `config/` beside
+  the proxy; isolation state is `$HELM_CONFIG_DIR/helm-isolation.json`; the Claude Code job dir, cloud approvals and
+  the `helm_monitor` database and `.env` go under the install directory. Thermal incidents, the lounge spool, the
+  Ollama incident log and the search refused-query audit go in the directory of `HELM_LOG` (`/var/log/helm` when it
+  is unset). The search denylist follows `HELM_CONFIG_DIR`. On a box installed at `/srv/helm` with
+  `HELM_LOG=/var/log/helm/route.jsonl` every path is unchanged. New `lib/config_paths.log_dir()`.
+- The systemd unit template also sets `HELM_DB_PATH`.
+- Docs: README quick start needs only `HELM_CONFIG_DIR` and `HELM_LOG`, names the real repository URL, says what
+  `ops/`, `sql/`, `scripts/` and `deploy/ollama-pools/` are; `SECURITY.md` (private vulnerability reporting);
+  a glossary of deployment names in `docs/README.md`; `pyproject.toml` authors and URLs; `module.yaml` labelled as
+  the reference deployment's registry manifest; INSTALL section 6 lists every variable the unit sets.
+
 ## 4.0 (20261129) - first public release
 
 Highlights for a new reader:

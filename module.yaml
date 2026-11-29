@@ -1,9 +1,11 @@
+# The reference deployment's registry manifest (its internal app registry reads it). Not a package
+# manifest: install with deploy/install.sh, see README.md.
 name: helm
 type: service
 status: active
 license: Apache-2.0
 grandfather_status: grandfathered-active
-version: "4.0"                 # first public release, 20261129
+version: "4.1"                 # 4.0 first public release 20261129; 4.1 HELM-494
 repo_branch: main
 owner: helm-maintainers
 entrypoints:

@@ -879,14 +879,14 @@ search:
     max_query_chars: 300
     max_query_words: 32
     tenant_tokens: ["example-host", "example-tailnet", "10.0.0."]   # B0 tenant_token: set to YOUR host name, tailnet and address prefixes (lower-case fragments)
-    denylist_file: /srv/helm/config/helm-search-denylist.sha256   # HELM-343 FILE-3: CRM-lane hash export, 0640 group <service-group> (<service-user> reads it); absent/unreadable => rule skipped, logged search_denylist_missing on every reload + counted
+    # denylist_file: <HELM_CONFIG_DIR>/helm-search-denylist.sha256   # default (HELM-494); HELM-343 FILE-3: CRM-lane hash export, 0640 group <service-group> (<service-user> reads it); absent/unreadable => rule skipped, logged search_denylist_missing on every reload + counted
   verify:
     crosscheck: searxng
     judge_model: helm/small
     judge_timeout_s: 5
     title_jaccard_min: 0.5
   refused_audit:
-    plaintext_file: /var/log/helm/search-refused.jsonl   # operator Q2: refused queries only, 0600, 14 days, never leaves the box. null / "" = audit OFF (HELM-343 FILE-4). guard_unavailable is never audited
+    # plaintext_file: <directory of HELM_LOG>/search-refused.jsonl   # default (HELM-494); operator Q2: refused queries only, 0600, 14 days, never leaves the box. null / "" = audit OFF (HELM-343 FILE-4). guard_unavailable is never audited
     retention_days: 14
 
 # HELM-201: live-information auto lane. Per request opt-in: body `live_route: "auto"`.

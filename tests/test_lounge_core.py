@@ -20,6 +20,7 @@ sys.path.insert(0, str(_REPO))
 from lib import helm_lounge as hl  # noqa: E402
 
 import test_helm148_cloud_gate as H  # noqa: E402
+from _proxy_paths import add_proxy_paths  # noqa: E402
 
 _SRC = _REPO / "helm-proxy-v2.py"
 _TREE = ast.parse(_SRC.read_text())
@@ -33,6 +34,7 @@ def _exec_into(ns, funcs=(), classes=(), consts=()):
                                                   for t in n.targets))]
     got = {n.name for n in keep if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
     assert got == set(funcs) | set(classes), sorted(set(funcs) | set(classes) - got)
+    add_proxy_paths(ns)  # HELM-494: names the path defaults read
     exec(compile(ast.Module(body=keep, type_ignores=[]), str(_SRC), "exec"), ns)  # noqa: S102
     return ns
 

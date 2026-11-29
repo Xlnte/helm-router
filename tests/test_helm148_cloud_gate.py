@@ -24,6 +24,7 @@ import time as _time  # ST-004 d0: _wr_wait_record inside dispatch() uses time.m
 from pathlib import Path
 
 import pytest
+from _proxy_paths import add_proxy_paths  # noqa: E402
 
 _SRC = Path(os.environ.get("HELM148_SRC") or
             (Path(__file__).resolve().parent.parent / "helm-proxy-v2.py"))
@@ -158,6 +159,7 @@ def _load(monkeypatch):
         "_run_spend_add": lambda *a: 0.0,
         "_is_free_cap_exhausted": lambda *a: False,
     }
+    add_proxy_paths(ns)  # HELM-494: names the path defaults read
     exec(compile(mod, str(_SRC), "exec"), ns)  # noqa: S102 — harness precedent (test_helm114)
     ns["_events"], ns["_calls"], ns["_state"] = events, calls, state
     return ns
@@ -651,6 +653,7 @@ def _load_path_ns(tmp_path, monkeypatch, send_ok=False):
           "_tier_modality_of": lambda spec: spec.get("modality"),
           "identify": lambda b, f: {"agent_id": f},
           "_provider_class": lambda p, m: "x"}
+    add_proxy_paths(ns)  # HELM-494: names the path defaults read
     exec(compile(mod, str(_SRC), "exec"), ns)  # noqa: S102 — harness precedent
     ns["_events"], ns["_sent"], ns["_approvals"], ns["_jobs"] = events, sent, approvals, jobs
     return ns

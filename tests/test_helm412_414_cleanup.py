@@ -18,7 +18,7 @@ def _ns(*funcs, **extra):
         elif isinstance(n, ast.Assign) and any(getattr(t, "id", None) in (
                 "_SPARK_ONLY_TRUTHY", "_DEFAULT_LLM_ACCESS", "_alias_warned", "_CC_JOB_DIR_FALLBACK") for t in n.targets):
             keep.append(n)
-    ns = {"os": os, "logged": []}
+    ns = {"os": os, "logged": [], "_HELM_HOME": str(_ROOT)}   # HELM-494: _CC_JOB_DIR_FALLBACK reads it
     ns["log_line"] = ns["logged"].append
     ns.update(extra)
     exec(compile(ast.Module(keep, []), "proxy", "exec"), ns)
@@ -26,10 +26,10 @@ def _ns(*funcs, **extra):
 
 
 def test_cc_job_dir_default_is_one_constant(monkeypatch):
-    assert _SRC.count("/srv/helm/data/claude-code-jobs/pending") == 1
-    ns = _ns("_cc_job_dir_default")
+    assert _SRC.count('"claude-code-jobs", "pending"') == 1
+    ns = _ns("_cc_job_dir_default", _HELM_HOME="/inst")      # HELM-494: under the install dir
     monkeypatch.delenv("HELM_CC_JOB_DIR", raising=False)
-    assert ns["_cc_job_dir_default"]() == "/srv/helm/data/claude-code-jobs/pending"
+    assert ns["_cc_job_dir_default"]() == "/inst/data/claude-code-jobs/pending"
     monkeypatch.setenv("HELM_CC_JOB_DIR", "/x/y")
     assert ns["_cc_job_dir_default"]() == "/x/y"
 

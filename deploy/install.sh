@@ -446,8 +446,7 @@ else say "== 7 done: $([ "$CHANGED" = 1 ] && echo 'changes applied' || echo 'not
 if [ "$NO_SYSTEMD" = 1 ]; then
   say "  Start it yourself, in the foreground (no unit was installed):"
   say "    cd $PREFIX && set -a && . $ENV_FILE && set +a && \\"
-  say "      HELM_CONFIG_DIR=$CONFIG_DIR HELM_CONF=$CONFIG_DIR/helm.conf HELM_LOG=$LOG_DIR/route.jsonl \\"
-  say "      HELM_ISOLATION_STATE=$CONFIG_DIR/helm-isolation.json HELM_CLOUD_APPROVAL_DIR=$PREFIX/data/cloud-approvals \\"
+  say "      HELM_CONFIG_DIR=$CONFIG_DIR HELM_LOG=$LOG_DIR/route.jsonl \\"
   say "      PYTHONPATH=$PREFIX $PYTHON helm-proxy-v2.py"
   say "    curl -s 127.0.0.1:$PORT/healthz; echo"
 else

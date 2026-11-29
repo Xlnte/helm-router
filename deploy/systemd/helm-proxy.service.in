@@ -15,8 +15,7 @@ ExecStart=@PYTHON@ @PREFIX@/helm-proxy-v2.py
 ExecReload=/bin/kill -HUP $MAINPID
 # Secrets (HELM_PRESI_BOT_TOKEN, HELM_LOUNGE_PG_URL) live ONLY here, mode 600, owner @USER@.
 EnvironmentFile=@ENV_FILE@
-# HELM-320: the proxy still hard-codes its Spark install dir on sys.path (removed in Phase B);
-# PYTHONPATH makes `lib/` importable from any PREFIX until then.
+# HELM-494 L1: the proxy puts its own directory on sys.path; PYTHONPATH is kept for add-on scripts.
 Environment=PYTHONPATH=@PREFIX@
 # INFRA-464 (20261019): config moved out of the legacy home dir. Per-file vars stay explicit so
 # the unit is correct even on a proxy build that predates lib/config_paths.
@@ -30,7 +29,7 @@ Environment=HELM_FORCED_MODEL_STATE=@CONFIG_DIR@/helm-state.json
 Environment=HELM_AGENT_FLAGS=@CONFIG_DIR@/agent-flags.yaml
 Environment=HELM_LOG=@LOG_DIR@/route.jsonl
 # HELM-320 / HELM-325: every runtime state path the proxy writes is pinned to this install. Without
-# these the proxy falls back to its Spark literals (isolation state, cloud approvals, incident logs).
+# these the proxy falls back to defaults under its own directory and beside HELM_LOG (HELM-494).
 Environment=HELM_ISOLATION_STATE=@CONFIG_DIR@/helm-isolation.json
 Environment=HELM_SBIN_DIR=@SBIN_DIR@
 Environment=HELM_CC_JOB_DIR=@PREFIX@/data/claude-code-jobs/pending
@@ -38,6 +37,7 @@ Environment=HELM_CLOUD_APPROVAL_DIR=@PREFIX@/data/cloud-approvals
 Environment=HELM_THERMAL_INCIDENT_DIR=@LOG_DIR@/thermal-incidents
 Environment=HELM_LOUNGE_SPOOL_PATH=@LOG_DIR@/lounge-spool.jsonl
 Environment=HELM73_INCIDENT_LOG=@LOG_DIR@/ollama-incidents.jsonl
+Environment=HELM_DB_PATH=@PREFIX@/data/helm_monitoring.sqlite3
 Restart=always
 RestartSec=5
 # Separate stdout/stderr from the structured JSONL log so the ingest

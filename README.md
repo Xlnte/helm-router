@@ -8,8 +8,9 @@ protection, semantic model names and an opt-in, gated cloud fallback.
 It was built to keep one shared GPU box (a 128 GB unified-memory workstation running many agents, pipelines and
 embedding jobs at once) responsive and crash-free, and it has run that box in production since mid-2026.
 
-- Version **4.0**, first public release. License **Apache-2.0**.
+- Version **4.1** (4.0 was the first public release). License **Apache-2.0**.
 - Python 3.12+, one runtime dependency (`pyyaml`). Linux only (reads `/proc` and `/sys`).
+- Not related to Helm, the Kubernetes package manager.
 
 ## Why you might want it
 
@@ -34,7 +35,7 @@ the models:
 ## Quick start
 
 ```sh
-git clone <this repository> helm && cd helm
+git clone https://github.com/Xlnte/helm-router.git helm && cd helm
 
 # 1. Install into a user-owned prefix: no sudo, no systemd, nothing started.
 deploy/install.sh --prefix "$HOME/helm" --user "$(id -un)" --log-dir "$HOME/helm/log" \
@@ -43,9 +44,8 @@ deploy/install.sh --prefix "$HOME/helm" --user "$(id -un)" --log-dir "$HOME/helm
 # 2. Edit the copied config (start from the minimal examples in docs/INSTALL.md section 3).
 $EDITOR "$HOME/helm/config/helm.conf" "$HOME/helm/config/helm-routes.yaml"
 
-# 3. Run it in the foreground.
+# 3. Run it in the foreground: paste the "Start it yourself" command install.sh printed at the end, or:
 HELM_CONFIG_DIR="$HOME/helm/config" HELM_LOG="$HOME/helm/log/route.jsonl" \
-HELM_ISOLATION_STATE="$HOME/helm/config/helm-isolation.json" \
   python3 "$HOME/helm/helm-proxy-v2.py"
 
 # 4. Talk to it.
@@ -59,6 +59,10 @@ curl -s http://127.0.0.1:18790/v1/chat/completions -H 'Content-Type: application
 or restarts a unit, and records everything it wrote in `PREFIX/.helm-install-manifest`, which is the only list
 `deploy/uninstall.sh` will delete from. Running HELM as a systemd service, secrets, the optional database tables and
 upgrades are in **[docs/INSTALL.md](docs/INSTALL.md)**.
+
+Defaults follow these two variables: state and data go under the install directory (`$HOME/helm/data`), and
+incident logs, spools and audit files go beside `HELM_LOG`. Every path can still be set on its own
+([docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 
 Point your applications at `http://127.0.0.1:18790` instead of Ollama. HELM binds to loopback by default; it has no
 end-user authentication, so treat the network it listens on as the trust boundary.
@@ -99,7 +103,17 @@ production code; the installer, config templates and docs are new in 4.0. Some n
   configuration; review them for your hardware (`docs/CONFIGURATION.md`).
 - `telemetry/`, `status/`, `attrib/` and `helm_monitor/` are optional add-ons (Postgres ingest, a static dashboard,
   call attribution, cloud spend metering). The proxy runs without them.
+- Also from the reference deployment: `ops/` is a chat-bot command handler, `sql/` holds optional Postgres DDL,
+  `scripts/` holds operator helpers, and `deploy/ollama-pools/` has example extra Ollama instances.
+- `module.yaml` is the reference deployment's registry entry, not a package manifest.
+- The config examples and docs use the reference deployment's names; [docs/README.md](docs/README.md) has a short
+  glossary.
 - Comments and docs cite internal ticket ids (`HELM-123`) from the project's tracker; they are kept as change history.
+
+## Contributing and security
+
+Issues and pull requests are welcome at <https://github.com/Xlnte/helm-router>. Report security problems privately as described in
+[SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from _proxy_paths import add_proxy_paths  # noqa: E402
 
 _SEARCH = [
     os.environ.get("HELM_THERMAL_SRC") or "",
@@ -135,6 +136,7 @@ def _load_namespace():
         "log_line": lambda ev: events.append(dict(ev)),
         "_gpu_blocked": lambda: (False, ""),
     }
+    add_proxy_paths(ns)  # HELM-494: names the path defaults read
     exec(compile(mod, str(src_path), "exec"), ns)  # noqa: S102 — harness precedent (test_helm73)
     ns["_events"] = events
     # The proxy binds _WAITING_ROOM at module level from a different constant;

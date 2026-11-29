@@ -59,7 +59,7 @@ CLOUD_ESCAPE_APPROVAL_WINDOW_S=60
 # PRESI_CHAT_ID: your Telegram group id for cloud-escape approvals and isolation alerts
 # (env HELM_PRESI_CHAT_ID wins). Empty = those notifications are logged and skipped.
 PRESI_CHAT_ID=
-# CLOUD_APPROVAL_DIR=<your approval dir>   # unset = proxy built-in /srv/helm/data/cloud-approvals
+# CLOUD_APPROVAL_DIR=<your approval dir>   # unset = data/cloud-approvals beside helm-proxy-v2.py
 #                                          # (env HELM_CLOUD_APPROVAL_DIR wins over this key)
 # HELM-64 P1 pressure visibility (2026-06-21)
 HELM_PRESSURE_ENABLED=true
@@ -260,7 +260,7 @@ HELM73_RESTART_ENABLED=false
 # HELM_LOUNGE_DB_ENABLED=false            # writer thread + table. Needs HELM_LOUNGE_PG_URL in the PROCESS environment
 # HELM_LOUNGE_PG_URL=                     # NOT a helm.conf key: process env only, set in <secrets-dir>/helm-proxy.env
 #                                         #   (role helm_lounge, connect_timeout=2, application_name=helm-lounge). Never put the value here.
-# HELM_LOUNGE_SPOOL_PATH=/var/log/helm/lounge-spool.jsonl   # JSONL spool while Postgres is down (mode 0600: it holds bag prompts)
+# HELM_LOUNGE_SPOOL_PATH=<directory of HELM_LOG>/lounge-spool.jsonl   # default; JSONL spool while Postgres is down (mode 0600: it holds bag prompts)
 # HELM_LOUNGE_SPOOL_MAX_MB=256            # past this, live ops drop (counted); bag ops still spool
 # HELM_LOUNGE_QUEUE_MAX=20000             # writer queue; full = live ops drop (counted), a request never blocks
 # HELM_LOUNGE_BATCH_MS=200                # writer batch interval

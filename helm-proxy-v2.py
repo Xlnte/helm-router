@@ -21,7 +21,7 @@ Stdlib only (http.server + urllib + json). No FastAPI, no external deps
 beyond optional PyYAML (falls back to JSON config if PyYAML missing).
 
 Run:   python3 helm-proxy-v2.py
-Env:   HELM_CONFIG_DIR=/srv/helm/config   (INFRA-464; was <old-home> until 2.24)
+Env:   HELM_CONFIG_DIR=<install dir>/config by default   (INFRA-464, HELM-494)
        HELM_CONF=$HELM_CONFIG_DIR/helm.conf
        HELM_ROUTES=$HELM_CONFIG_DIR/helm-routes.yaml  (or .json)
        HELM_LOG=/var/log/helm/route.jsonl
@@ -163,9 +163,16 @@ MODEL_FULL = "huihui_ai/gemma-4-abliterated:e4b"
 # When the gate is CLOSED, helm refuses cloud-tier dispatch (openrouter / claude_code)
 # but still serves LOCAL (ollama) tiers — those cost nothing.
 # Fail-open by design: any import/read error => outbound ENABLED.
-# HELM-119 (20260831): repointed off <old-home> — canonical lib/ lives beside this
-# file in /srv/helm (verified byte-identical to the <old-home> original at repoint).
-sys.path.insert(0, "/srv/helm")
+# HELM-119 (20260831): canonical lib/ lives beside this file.
+# HELM-494 L1/L2: the install directory is the directory this file is in, never a fixed path (a
+# fixed "/srv/helm" first on sys.path imported lib/ and helm_monitor/ from any other install there).
+# Every code default for state and data derives from _HELM_HOME; every log default from the
+# directory of HELM_LOG (lib/config_paths.log_dir; /var/log/helm when HELM_LOG is unset).
+_HELM_HOME = os.path.dirname(os.path.realpath(__file__))   # realpath: a symlinked entry point still finds its own lib/
+if _HELM_HOME not in sys.path:
+    sys.path.insert(0, _HELM_HOME)
+from lib import config_paths as _config_paths  # noqa: E402
+_HELM_LOG_DIR = _config_paths.log_dir()
 try:
     from lib.outbound_gate import is_outbound_enabled as _gate_enabled
 except Exception as _gate_err:  # noqa: BLE001
@@ -192,7 +199,7 @@ _CLOUD_PROVIDERS = {"openrouter", "claude_code", "minimax"}  # HELM-201: minimax
 # `spark_only:` is truthy (togglable live via SIGHUP /reload). Both off => disabled.
 _SPARK_ONLY_TRUTHY = {"1", "true", "yes", "on"}
 
-_CC_JOB_DIR_FALLBACK = "/srv/helm/data/claude-code-jobs/pending"   # HELM-412: the one default (the installed unit sets HELM_CC_JOB_DIR)
+_CC_JOB_DIR_FALLBACK = os.path.join(_HELM_HOME, "data", "claude-code-jobs", "pending")   # HELM-412: the one default (the installed unit sets HELM_CC_JOB_DIR); HELM-494: under the install dir
 
 
 def _cc_job_dir_default() -> str:
@@ -378,8 +385,7 @@ def _extract_usage(resp, provider, request_payload=None):
         return {"prompt": 0, "completion": 0, "estimated": True}
 
 
-# -------- HELM Monitor integration --------
-sys.path.insert(0, "/srv/helm")
+# -------- HELM Monitor integration --------  (sys.path has _HELM_HOME, HELM-494 L1)
 try:
     from helm_monitor import openrouter_meter, spend_tracker, repository
     from helm_monitor import report_builder, telegram_notifier
@@ -392,11 +398,10 @@ except ImportError as _import_err:
 # -------- configuration --------
 
 # INFRA-464 (20261019): every config file resolves through lib/config_paths —
-# per-file env var > $HELM_CONFIG_DIR/<name> (default /srv/helm/config) > a
+# per-file env var > $HELM_CONFIG_DIR/<name> (default <install dir>/config) > a
 # one-release, counted and warned fallback to the retired <old-home>/<name>.
 # Secrets (PRESI_BOT_TOKEN) are NOT config: they come from the unit's
 # EnvironmentFile (<secrets-dir>/helm-proxy.env) as HELM_PRESI_BOT_TOKEN.
-from lib import config_paths as _config_paths  # noqa: E402  (sys.path has /srv/helm above)
 _CFG = _config_paths.resolve_all()
 CONF_PATH = _CFG["HELM_CONF"]
 ROUTES_PATH = _CFG["HELM_ROUTES"]
@@ -1800,7 +1805,7 @@ def _free_cloud_tier_available() -> bool:
 
 # ---- PRESI Telegram cloud-escape approval round-trip --------------------------
 # File protocol (shared contract with the PRESI bot — <ops-tree>/crm/tg_bot.py):
-#   - Approval dir: HELM_CLOUD_APPROVAL_DIR (default /srv/helm/data/cloud-approvals/; INFRA-464).
+#   - Approval dir: HELM_CLOUD_APPROVAL_DIR (default <install dir>/data/cloud-approvals/; INFRA-464, HELM-494).
 #     The proxy creates it if missing.
 #   - The proxy writes <token>.json = {"status":"pending","model","agent_id","ts"}.
 #   - The proxy posts to the PRESI group via Telegram sendMessage (AGENT bot token)
@@ -1816,7 +1821,7 @@ def _free_cloud_tier_available() -> bool:
 # to the proxy via env (HELM_PRESI_BOT_TOKEN / HELM_PRESI_CHAT_ID) or helm.conf
 # (PRESI_BOT_TOKEN / PRESI_CHAT_ID). If neither is set, the function fails CLOSED
 # (cannot ask -> stay local).
-_CLOUD_APPROVAL_DIR_DEFAULT = "/srv/helm/data/cloud-approvals"  # INFRA-464: was <old-home>/.helm/cloud-approvals; live helm.conf sets CLOUD_APPROVAL_DIR
+_CLOUD_APPROVAL_DIR_DEFAULT = os.path.join(_HELM_HOME, "data", "cloud-approvals")  # INFRA-464 / HELM-494: under the install dir; helm.conf CLOUD_APPROVAL_DIR or the env var override it
 _CLOUD_APPROVAL_POLL_INTERVAL_S = 1.0
 
 
@@ -2755,7 +2760,7 @@ _PRESSURE_DEFAULTS = {
     "HELM_THERMAL_INCIDENT_PRE_S": 300.0,
     "HELM_THERMAL_INCIDENT_POST_S": 300.0,
     "HELM_THERMAL_INCIDENT_RETENTION_DAYS": 3.0,
-    "HELM_THERMAL_INCIDENT_DIR": "/var/log/helm/thermal-incidents",
+    "HELM_THERMAL_INCIDENT_DIR": os.path.join(_HELM_LOG_DIR, "thermal-incidents"),   # HELM-494: beside HELM_LOG
     # Box-wide in-flight limit across ALL Ollama-bound work (chat, generate,
     # embed; every model). min() with the per-model WaitingRoom cap underneath.
     "HELM_THERMAL_LIMIT_GREEN": 4,
@@ -5522,7 +5527,7 @@ def _isolation_model_key(name):
     s = str(name or "").strip()
     return s[:-7] if s.endswith(":latest") else s
 _ISOLATION_STATE_PATH = os.environ.get(
-    "HELM_ISOLATION_STATE", "/srv/helm/config/helm-isolation.json")
+    "HELM_ISOLATION_STATE", os.path.join(_config_paths.config_dir(), "helm-isolation.json"))  # HELM-494: follows HELM_CONFIG_DIR
 _ISOLATION_CONTAMINATION_KINDS = ("foreign_gpu_pid", "unrouted_model", "h73_incident",
                                   "model_mismatch")
 _ISOLATION_DEFAULTS = {
@@ -7118,7 +7123,7 @@ _LOUNGE_DEFAULTS = {
     "HELM_LOUNGE_HOLD_RELEASE_GRACE_S": 60.0,      # review R-1: a released passenger keeps its claim this long
     # R2 O-5 (§3.8, §6): the Postgres half. OFF at the restart (operator ruling E); hot via /reload.
     "HELM_LOUNGE_DB_ENABLED": "false",             # writer thread + table (HELM_LOUNGE_PG_URL: process env, N-19)
-    "HELM_LOUNGE_SPOOL_PATH": "/var/log/helm/lounge-spool.jsonl",   # mode 0600 (bag prompts)
+    "HELM_LOUNGE_SPOOL_PATH": os.path.join(_HELM_LOG_DIR, "lounge-spool.jsonl"),   # mode 0600 (bag prompts); HELM-494: beside HELM_LOG
     "HELM_LOUNGE_SPOOL_MAX_MB": 256.0,             # then live ops drop (counted); bag ops still spool
     "HELM_LOUNGE_QUEUE_MAX": 20000.0,              # full queue drops LIVE ops, counted, never blocks
     "HELM_LOUNGE_BATCH_MS": 200.0,
@@ -18265,7 +18270,7 @@ def _h73_cfg(env=None):
         "dropin_dir": _get("HELM73_DROPIN_DIR",
                            "/etc/systemd/system/ollama.service.d"),
         "incident_log": _get("HELM73_INCIDENT_LOG",
-                             "/var/log/helm/ollama-incidents.jsonl"),
+                             os.path.join(_HELM_LOG_DIR, "ollama-incidents.jsonl")),   # HELM-494: beside HELM_LOG
         "recovery_attempts": _num("HELM73_RECOVERY_ATTEMPTS", 12, int),
         "recovery_delay_s": _num("HELM73_RECOVERY_DELAY_S", 5.0, float),
     }

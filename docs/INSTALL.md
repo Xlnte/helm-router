@@ -27,13 +27,13 @@ HELM has no third-party Python dependency beyond PyYAML. The proxy is a single f
 
 ```bash
 sudo useradd --system --home /opt/helm --shell /usr/sbin/nologin helm
-git clone <your-helm-repo-url> helm-src && cd helm-src
+git clone https://github.com/Xlnte/helm-router.git helm-src && cd helm-src
 deploy/install.sh --dry-run                      # prints every command, runs none
 sudo deploy/install.sh                           # applies it
 sudo chown -R helm:helm /opt/helm/config         # see note below
 ```
 
-`<your-helm-repo-url>` is the URL of the published HELM repository. Without `--no-systemd` the installer creates the service user if it is missing (step 5b) and chowns the config directory and `PREFIX/data` to it (not with `--in-place`). Creating the user first, as above, and the `chown` line are harmless if repeated: the proxy writes `helm-state.json` and, when you use isolation, `helm-isolation.json` into the config directory, so the service user must own it.
+Without `--no-systemd` the installer creates the service user if it is missing (step 5b) and chowns the config directory and `PREFIX/data` to it (not with `--in-place`). Creating the user first, as above, and the `chown` line are harmless if repeated: the proxy writes `helm-state.json` and, when you use isolation, `helm-isolation.json` into the config directory, so the service user must own it.
 
 What `install.sh` does, in order (each step prints what it did, or `kept`):
 
@@ -69,7 +69,7 @@ deploy/install.sh --prefix /tmp/helm-try/helm --user "$(id -un)" --log-dir /tmp/
 
 ## 3. Edit the configuration
 
-HELM reads seven files from one directory, `$HELM_CONFIG_DIR` (the installer sets it to `<prefix>/config` in the unit; the code default is `/srv/helm/config`, `lib/config_paths.py:DEFAULT_CONFIG_DIR`).
+HELM reads seven files from one directory, `$HELM_CONFIG_DIR` (the installer sets it to `<prefix>/config` in the unit; the code default is `config/` beside `helm-proxy-v2.py`, `lib/config_paths.py:DEFAULT_CONFIG_DIR`).
 
 | File | Purpose | Required? |
 |---|---|---|
@@ -192,7 +192,7 @@ sudo -u helm env \
   python3 /opt/helm/helm-proxy-v2.py
 ```
 
-Why those variables: `HELM_LOG` defaults to `/tmp/helm.log`, and `HELM_ISOLATION_STATE` defaults to `/srv/helm/config/helm-isolation.json`, a path that does not exist on your machine. The installed unit sets `HELM_CONFIG_DIR`, the per-file paths, `HELM_LOG` and `HELM_ISOLATION_STATE` for you. The thermal-incident and lounge-spool paths default under `/var/log/helm`, which matches the installer's log directory.
+Why those variables: `HELM_LOG` defaults to `/tmp/helm.log`. Since 4.1 the other defaults follow it and the install directory: `HELM_ISOLATION_STATE` is `$HELM_CONFIG_DIR/helm-isolation.json`, state and data go under `data/` beside `helm-proxy-v2.py`, and the thermal-incident, lounge-spool, Ollama-incident and search-audit files go in the directory of `HELM_LOG` (`/var/log/helm` when `HELM_LOG` is unset). The installed unit sets all of them explicitly anyway.
 
 HELM prints one JSON line per event to stdout and to `HELM_LOG`. You should see `config_loaded` with your classifications and tiers, then `startup` with `"bind": "127.0.0.1"`. Stop it with Ctrl-C.
 
@@ -258,24 +258,9 @@ sudo journalctl -u helm-proxy -n 20 --no-pager
 tail -n 5 /var/log/helm/route.jsonl             # the event log is being written
 ```
 
-The rendered unit (`/etc/systemd/system/helm-proxy.service`, from `deploy/systemd/helm-proxy.service.in`) runs `/usr/bin/python3 /opt/helm/helm-proxy-v2.py` as the service user with `Restart=always`, `ExecReload` sending `SIGHUP` (reload config, the same as `GET /reload`), `EnvironmentFile=/etc/helm/helm-proxy.env`, and these variables: `PYTHONPATH=/opt/helm`, `HELM_CONFIG_DIR`, one `HELM_*` path per config file, and `HELM_LOG=/var/log/helm/route.jsonl`. Output goes to `/var/log/helm/proxy.log`.
+The rendered unit (`/etc/systemd/system/helm-proxy.service`, from `deploy/systemd/helm-proxy.service.in`) runs `/usr/bin/python3 /opt/helm/helm-proxy-v2.py` as the service user with `Restart=always`, `ExecReload` sending `SIGHUP` (reload config, the same as `GET /reload`), `EnvironmentFile=/etc/helm/helm-proxy.env`, and these variables: `PYTHONPATH=/opt/helm`, `HELM_CONFIG_DIR`, one `HELM_*` path per config file, `HELM_LOG=/var/log/helm/route.jsonl`, `HELM_ISOLATION_STATE`, `HELM_SBIN_DIR`, `HELM_CC_JOB_DIR`, `HELM_CLOUD_APPROVAL_DIR`, `HELM_THERMAL_INCIDENT_DIR`, `HELM_LOUNGE_SPOOL_PATH`, `HELM73_INCIDENT_LOG` and `HELM_DB_PATH`. Output goes to `/var/log/helm/proxy.log`.
 
-**Add the isolation state path.** The unit does not set `HELM_ISOLATION_STATE`, so a restart would look for the persisted isolation override at a path under `/srv/helm` that does not exist on your machine. Add a drop-in:
-
-```bash
-sudo systemctl edit helm-proxy      # then add the two lines below and save
-```
-
-```ini
-[Service]
-Environment=HELM_ISOLATION_STATE=/opt/helm/config/helm-isolation.json
-```
-
-```bash
-sudo systemctl restart helm-proxy
-```
-
-The `EnvironmentFile` must exist: systemd refuses to start the unit if it is missing, which is intended (a missing secrets file should not silently start a half-configured proxy). It also drops `OLLAMA_HOST` and `OLLAMA_PORT` from the environment; the defaults (`127.0.0.1`, `11434`) apply to the embeddings path, which is correct for a default Ollama. If yours differs, add them to the drop-in as well as to `helm.conf`.
+The `EnvironmentFile` must exist: systemd refuses to start the unit if it is missing, which is intended (a missing secrets file should not silently start a half-configured proxy). Ollama's address comes from `OLLAMA_HOST` / `OLLAMA_PORT` in `helm.conf` for every call, embeddings included (HELM-329).
 
 **Rotate the logs.** `route.jsonl` grows without bound. Add a `logrotate` rule for `/var/log/helm/*.jsonl` and `/var/log/helm/proxy.log` with `copytruncate`. (HELM opens the log for each append, so rotation by rename also works. I did not test the logrotate rule.)
 
@@ -319,7 +304,7 @@ Use this on a checkout of the 3.1 commit, or if you cannot use the installer. It
 
 ```bash
 sudo useradd --system --home /opt/helm --shell /usr/sbin/nologin helm
-sudo git clone <your-helm-repo-url> /opt/helm
+sudo git clone https://github.com/Xlnte/helm-router.git /opt/helm
 sudo install -d -o helm -g helm -m 750 /opt/helm/config /var/log/helm /etc/helm
 sudo chown -R helm:helm /opt/helm
 # On 3.1 the config files have no .example suffix; copy them (then replace helm.conf and
@@ -332,7 +317,7 @@ sudo install -m 600 -o helm -g helm /dev/null /etc/helm/helm-proxy.env
 
 Then write `helm.conf` and `helm-routes.yaml` from section 3, run it in the foreground (section 4), and create a systemd unit modelled on the one in section 6 (`User=helm`, `ExecStart=/usr/bin/python3 /opt/helm/helm-proxy-v2.py`, the `Environment=` lines listed there including `HELM_ISOLATION_STATE`).
 
-**Known issue on a manual install.** The proxy executes `sys.path.insert(0, "/srv/helm")` at two places (`helm-proxy-v2.py:168` and `:382` at 4.0; `:344` at 3.1). If a *different* HELM checkout exists at `/srv/helm` on your machine, its `lib/` would shadow yours. Do not create `/srv/helm`. These two literals are still present at 4.0 (the CHANGELOG lists their removal as Phase B). The alert-module path is no longer hard-coded: it is added only when you set `HELM_ALERTLIB_PATH`.
+**Import path.** Since 4.1 the proxy puts its own directory first on `sys.path` (it used a fixed `/srv/helm` before, which could shadow your `lib/` with another checkout). The alert-module path is added only when you set `HELM_ALERTLIB_PATH`.
 
 ## 10. Upgrade, rollback, uninstall
 

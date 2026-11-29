@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from _proxy_paths import add_proxy_paths  # noqa: E402
 
 _SEARCH = [
     os.environ.get("HELM73_SRC") or "",
@@ -72,6 +73,7 @@ def _load_pure_namespace():
         "log_line": lambda *a, **k: None,   # no-op: no route.jsonl writes in tests
         "_conf": {},                        # empty conf => documented defaults
     }
+    add_proxy_paths(ns)  # HELM-494: names the path defaults read
     exec(compile(ast.Module(body=keep, type_ignores=[]), str(src_path), "exec"), ns)
     missing = _WANTED_FUNCS - set(ns)
     assert not missing, f"functions not found in {src_path}: {missing}"

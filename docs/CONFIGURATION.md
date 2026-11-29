@@ -35,7 +35,7 @@ Related pages: [INSTALL](INSTALL.md), [API](API.md), [Operations](HELM_OPERATION
 
 **Precedence for tunables:** for the `_*_DEFAULTS` families (section 2), `HELM73_*`, `HELM_BRIDGE_*`, `HELM_EMBED_BASE_URL`, `HELM_NUM_CTX_PIN`, `HELM_CHANNELS_CHAT_ENABLED` and `HELM_BENCHMARK_MODE`: process environment, then `helm.conf`, then the code default. **The core keys in section 2 read `helm.conf` only** (`_conf.get`): `OLLAMA_HOST`/`OLLAMA_PORT` (chat and embeddings paths), `WAITING_ROOM_CAP`, `CLOUD_MASTER` (`helm-proxy-v2.py:648`), `BLOCK_USERS`, `HELM_LANE_AGING_STEP_S`, `HELM_TIMEOUT_*`, `CLOUD_ESCAPE_APPROVAL_WINDOW_S` and the `OR_FREE_*` keys; setting them in the environment does nothing. Exceptions: `PROXY_PORT` is overridden by env `HELM_PROXY_PORT`; `HELM_LOUNGE_PG_URL` reads only the environment. (Before HELM-329 the embeddings path read `OLLAMA_HOST`/`OLLAMA_PORT` from the environment.)
 
-**File locations.** Each file's own variable wins, then `$HELM_CONFIG_DIR/<name>`. The default `HELM_CONFIG_DIR` is `/srv/helm/config` (`lib/config_paths.py`).
+**File locations.** Each file's own variable wins, then `$HELM_CONFIG_DIR/<name>`. The default `HELM_CONFIG_DIR` is `config/` beside `helm-proxy-v2.py` (`lib/config_paths.py`, since 4.1).
 
 | Variable | File |
 |---|---|
@@ -104,7 +104,7 @@ These keys replace values that earlier builds carried as code defaults for one r
 | `HELM_CENSUS_TABLE` (env, `helm_priorities_sync.py`) | `census.systems` | `schema.table` the priorities sync reads; validated as an SQL identifier, refused otherwise |
 | `HELM_REFUSE_DIRS` (env, `deploy/install.sh`, `deploy/uninstall.sh`) | empty | colon-separated absolute paths refused as `--prefix` or recorded directory, on top of the built-in system-directory list (HELM-411) |
 | `HELM_SBIN_DIR` (env, `deploy/install.sh`) | `/usr/local/sbin` | where the two root helper scripts are installed |
-| `HELM_CC_JOB_DIR` (env, proxy) | `<prefix>/data/claude-code-jobs/pending` (the installed unit sets it; the code fallback is `/srv/helm/data/claude-code-jobs/pending`) | job directory of the Claude Code lane when `claude_code.job_dir` is not set in the routes file |
+| `HELM_CC_JOB_DIR` (env, proxy) | `<prefix>/data/claude-code-jobs/pending` (the installed unit sets it; the code fallback is the same path under the directory of `helm-proxy-v2.py`) | job directory of the Claude Code lane when `claude_code.job_dir` is not set in the routes file |
 | `search.guard.tenant_tokens` (routes file) | empty | extra id and host substrings the search guard refuses in a query; application names are no longer built in: every id in the priorities map is already a tenant token, and this list holds the rest |
 | `HELM_CLOUD_MEMORY_FLOOR` | `memory,embed` | comma list of id substrings that never reach the MiniMax lane (memory floor); the list replaces the default; env then `helm.conf` |
 | `HELM_CLOUD_SOVEREIGNTY_BLOCK` | `memory` | comma list of id substrings that never egress to cloud under any flag; the list replaces the default |
@@ -355,7 +355,7 @@ The box-wide in-flight limit by zone. Hot = the maximum over `/sys/class/thermal
 | `HELM_THERMAL_MEMORY_CALLERS` | empty | extra memory-critical substrings, added to the roster |
 | `HELM_THERMAL_SAMPLE_<ZONE>_S` | 10 / 4 / 1 / 1 / 2 | sampler interval per zone (GREEN, YELLOW, ORANGE, RED, UNKNOWN) |
 | `HELM_THERMAL_PREDICT_MODE` | `shadow` | predictive admission; `shadow` only observes |
-| `HELM_THERMAL_INCIDENT_DIR` | `/var/log/helm/thermal-incidents` | incident captures; kept `HELM_THERMAL_INCIDENT_RETENTION_DAYS` (3) days |
+| `HELM_THERMAL_INCIDENT_DIR` | `thermal-incidents/` in the directory of `HELM_LOG` | incident captures; kept `HELM_THERMAL_INCIDENT_RETENTION_DAYS` (3) days |
 
 These values were set for one specific machine after it lost power twice at sustained temperatures. They are not general advice. Measure your own hardware, or switch the signal off and rely on `WAITING_ROOM_CAP`.
 
@@ -449,7 +449,7 @@ New in 3.0. A *lounge* is the waiting set of one priority, box-wide. A *held* re
 | `HELM_LOUNGE_HOLD_RELEASE_GRACE_S` | 60 | how long a released request keeps its memory claim |
 | `HELM_LOUNGE_DB_ENABLED` | **`false`** | Postgres writer for lounge rows; needs `HELM_LOUNGE_PG_URL` in the process environment |
 | `HELM_LOUNGE_PG_URL` | unset | libpq URL for role `helm_lounge`; **environment only** |
-| `HELM_LOUNGE_SPOOL_PATH`, `_SPOOL_MAX_MB` | `/var/log/helm/lounge-spool.jsonl`, 256 | JSONL spool (mode 0600) while Postgres is down |
+| `HELM_LOUNGE_SPOOL_PATH`, `_SPOOL_MAX_MB` | `lounge-spool.jsonl` in the directory of `HELM_LOG`, 256 | JSONL spool (mode 0600) while Postgres is down |
 | `HELM_LOUNGE_QUEUE_MAX`, `_BATCH_MS` | 20000, 200 | writer queue and batch |
 | `HELM_LOUNGE_RETENTION_DAYS`, `HELM_BAGS_RETENTION_DAYS` | 90, 30 | row retention |
 | `HELM_BAGS_ENABLED` | **`false`** | enables `/v1/bags`; also needs the DB flag, else `503 HELM_BAGS_DISABLED` |
@@ -487,7 +487,7 @@ Set `TESTING` as the base mode with `HELM_BENCHMARK_MODE=TESTING` in `helm.conf`
 | `HELM_ISOLATION_CONTAMINATION_MAX` | 200 |
 | `HELM_ISOLATION_ALERT_ENABLED` | `true` (alert on `OFF`; needs the optional alert module) |
 | `HELM_ISOLATION_KNOWN_GPU_TENANTS` | `helm-hf-worker`; the list replaces the default |
-| `HELM_ISOLATION_STATE` (env) | `/srv/helm/config/helm-isolation.json`; **set it** |
+| `HELM_ISOLATION_STATE` (env) | `$HELM_CONFIG_DIR/helm-isolation.json` (since 4.1) |
 
 ## Cloud lanes and policy gates
 
@@ -587,7 +587,7 @@ Process-environment variables read by the proxy, by area. "conf" means the same 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `HELM_CONFIG_DIR` | `/srv/helm/config` | config directory |
+| `HELM_CONFIG_DIR` | `config/` beside `helm-proxy-v2.py` | config directory |
 | `HELM_CONF`, `HELM_ROUTES`, `HELM_PRIORITIES`, `HELM_APPS`, `HELM_MODEL_PRICES`, `HELM_FORCED_MODEL_STATE`, `HELM_AGENT_FLAGS` | inside config dir | per-file path override |
 | `HELM_LOG` | `/tmp/helm.log` | JSONL event log path; **set it** |
 | `HELM_PROXY_PORT` (conf `PROXY_PORT`) | 18790 | listen port |
@@ -597,12 +597,12 @@ Process-environment variables read by the proxy, by area. "conf" means the same 
 | `OPENROUTER_API_KEY` | unset | OpenRouter key; with it unset `GET /models` shows `openrouter_keyed: false` and OpenRouter tiers return 500 |
 | `HELM_FORCED_MODEL_TOKEN` | unset | bearer token for forced-model and isolation mutations |
 | `HELM_BRIDGE_BIND`, `HELM_BRIDGE_TOKEN`, `HELM_BRIDGE_ALLOW_CIDR`, `HELM_BRIDGE_RATE_RPS`, `HELM_BRIDGE_BIND_RETRY_SECS` (conf, without `HELM_`, except the retry key) | see Network bindings | bridge listener |
-| `HELM_CLOUD_APPROVAL_DIR` (conf `CLOUD_APPROVAL_DIR`) | `/srv/helm/data/cloud-approvals` | approval hand-off directory for the escape path (inactive in 3.1; created on first use) |
+| `HELM_CLOUD_APPROVAL_DIR` (conf `CLOUD_APPROVAL_DIR`) | `data/cloud-approvals` beside `helm-proxy-v2.py` | approval hand-off directory for the escape path (inactive in 3.1; created on first use) |
 | `HELM_PRESI_BOT_TOKEN`, `AGENT_BOT_TOKEN` (conf `PRESI_BOT_TOKEN`), `HELM_PRESI_CHAT_ID` (conf `PRESI_CHAT_ID`) | token unset; chat id empty (no built-in value since HELM-329) | optional operator-approval bot. **Set your own chat id**; there is no fallback. |
 | `CLOUD_ESCAPE_APPROVAL_WINDOW_S` (**helm.conf only**, not the environment; `_conf_float`, `helm-proxy-v2.py:8917`) | 60 | how long HELM polls for an approval (escape path, inactive in 3.1) |
-| `HELM_ISOLATION_STATE` | `/srv/helm/config/helm-isolation.json` | persisted isolation override |
-| `HELM_THERMAL_INCIDENT_DIR` | `/var/log/helm/thermal-incidents` | thermal incident captures |
-| `HELM_LOUNGE_SPOOL_PATH` | `/var/log/helm/lounge-spool.jsonl` | lounge spool |
+| `HELM_ISOLATION_STATE` | `$HELM_CONFIG_DIR/helm-isolation.json` | persisted isolation override |
+| `HELM_THERMAL_INCIDENT_DIR` | `thermal-incidents/` beside `HELM_LOG` | thermal incident captures |
+| `HELM_LOUNGE_SPOOL_PATH` | `lounge-spool.jsonl` beside `HELM_LOG` | lounge spool |
 | `HELM_LOUNGE_PG_URL` | unset | Postgres URL (environment only) |
 | `HELM_NUM_CTX_PIN` (conf) | `false` | default for `num_ctx_pin` |
 | `HELM_CHANNELS_CHAT_ENABLED` (conf) | `true` | chat channels |

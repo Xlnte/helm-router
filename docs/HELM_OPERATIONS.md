@@ -95,7 +95,7 @@ Prometheus text: `GET /metrics?format=prometheus`. The body is plain `name value
 | Event log | `HELM_LOG` (for example `/var/log/helm/route.jsonl`) | JSON Lines, one event per line, UTC `ts` |
 | Process output | stdout and stderr (`/var/log/helm/proxy.log` in the unit) | the same JSON lines, plus Python tracebacks |
 | Thermal incident captures | `HELM_THERMAL_INCIDENT_DIR`, kept 3 days | JSON bundles around a heat event |
-| Ollama hang incidents | `HELM73_INCIDENT_LOG` (default `/var/log/helm/ollama-incidents.jsonl`) | JSONL |
+| Ollama hang incidents | `HELM73_INCIDENT_LOG` (default `ollama-incidents.jsonl` in the directory of `HELM_LOG`) | JSONL |
 | Lounge spool (while Postgres is down) | `HELM_LOUNGE_SPOOL_PATH`, mode 0600, holds bag prompts | JSONL |
 
 ```bash

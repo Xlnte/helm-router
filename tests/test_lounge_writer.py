@@ -18,6 +18,7 @@ import pytest
 _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO))
 from lib import helm_lounge as hl  # noqa: E402
+from _proxy_paths import add_proxy_paths  # noqa: E402
 
 _SRC = _REPO / "helm-proxy-v2.py"
 _TREE = ast.parse(_SRC.read_text())
@@ -244,6 +245,7 @@ def _glue_ns(tmp_path, conf=None, importer=None):
             or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in _GLUE_CONSTS
                                                   for t in n.targets))]
     assert {n.name for n in keep if isinstance(n, ast.FunctionDef)} == set(_GLUE)
+    add_proxy_paths(ns)  # HELM-494: names the path defaults read
     exec(compile(ast.Module(body=keep, type_ignores=[]), str(_SRC), "exec"), ns)  # noqa: S102
     ns["_LOUNGE_DEFAULTS"]["HELM_LOUNGE_SPOOL_PATH"] = str(tmp_path / "spool.jsonl")
     ns["_LOUNGE_PG_URL"] = "postgresql://helm_lounge@127.0.0.1:5432/example_crm"

@@ -1,4 +1,4 @@
-"""INFRA-464: config path resolution — new /srv/helm/config default, explicit
+"""INFRA-464 / HELM-494: config path resolution — <install dir>/config default, explicit
 env override, one-release legacy fallback (HELM_LEGACY_CONFIG_DIR, HELM-408 D11:
 off unless set) that is counted and warned, never silent."""
 import os
@@ -28,8 +28,11 @@ def _exists_in(*paths):
     return lambda p: p in s
 
 
-def test_default_dir_is_srv_helm_config():
-    assert cp.config_dir({}) == "/srv/helm/config"
+def test_default_dir_is_config_beside_the_install():
+    # HELM-494 L2: config/ under the directory that holds lib/, never a fixed path
+    repo = str(Path(__file__).resolve().parents[1])
+    assert cp.HELM_HOME == repo and cp.DEFAULT_CONFIG_DIR == repo + "/config"
+    assert cp.config_dir({}) == repo + "/config"
     assert cp.config_dir({"HELM_CONFIG_DIR": "/etc/helm/"}) == "/etc/helm"
 
 
@@ -47,7 +50,7 @@ def test_explicit_env_var_into_legacy_dir_is_recorded_as_legacy():
     warned = []
     p = cp.resolve("HELM_CONF", "helm.conf",
                    environ={**LEG, "HELM_CONF": OLD + "/helm.conf"},
-                   exists=_exists_in(OLD + "/helm.conf", "/srv/helm/config/helm.conf"),
+                   exists=_exists_in(OLD + "/helm.conf", cp.DEFAULT_CONFIG_DIR + "/helm.conf"),
                    warn=warned.append)
     assert p == OLD + "/helm.conf"          # explicit still wins (operator intent)
     assert cp.legacy_in_use() == [OLD + "/helm.conf"]
@@ -65,10 +68,10 @@ def test_explicit_env_var_into_legacy_dir_is_recorded_as_legacy():
 def test_new_path_preferred_when_both_exist():
     warned = []
     p = cp.resolve("HELM_ROUTES", "helm-routes.yaml", environ=LEG,
-                   exists=_exists_in("/srv/helm/config/helm-routes.yaml",
+                   exists=_exists_in(cp.DEFAULT_CONFIG_DIR + "/helm-routes.yaml",
                                      OLD + "/helm-routes.yaml"),
                    warn=warned.append)
-    assert p == "/srv/helm/config/helm-routes.yaml"
+    assert p == cp.DEFAULT_CONFIG_DIR + "/helm-routes.yaml"
     assert warned == []
 
 
@@ -81,14 +84,14 @@ def test_legacy_fallback_is_used_counted_and_warned_once():
     assert cp.legacy_in_use() == [OLD + "/helm.conf"]
     assert len(warned) == 1
     assert "DEPRECATED" in warned[0] and "INFRA-464" in warned[0]
-    assert "/srv/helm/config/helm.conf" in warned[0]  # names where it SHOULD be
+    assert cp.DEFAULT_CONFIG_DIR + "/helm.conf" in warned[0]  # names where it SHOULD be
 
 
 def test_neither_exists_returns_new_path_not_legacy():
     warned = []
     p = cp.resolve("HELM_APPS", "helm-apps.yaml", environ={},
                    exists=lambda _p: False, warn=warned.append)
-    assert p == "/srv/helm/config/helm-apps.yaml"
+    assert p == cp.DEFAULT_CONFIG_DIR + "/helm-apps.yaml"
     assert warned == [] and cp.legacy_in_use() == []
 
 
@@ -103,7 +106,7 @@ def test_resolve_all_covers_every_proxy_config_file():
     out = cp.resolve_all(environ={}, exists=lambda _p: False)
     assert set(out) == {"HELM_CONF", "HELM_ROUTES", "HELM_PRIORITIES", "HELM_APPS",
                         "HELM_MODEL_PRICES", "HELM_FORCED_MODEL_STATE", "HELM_AGENT_FLAGS"}
-    assert all(v.startswith("/srv/helm/config/") for v in out.values())
+    assert all(v.startswith(cp.DEFAULT_CONFIG_DIR + "/") for v in out.values())
 
 
 def test_proxy_source_has_no_home_dir_config_default():
@@ -131,7 +134,7 @@ def test_legacy_fallback_is_off_when_the_key_is_unset():
     assert cp.legacy_config_dir({}) == "" and cp.legacy_config_dir({"HELM_LEGACY_CONFIG_DIR": " "}) == ""
     p = cp.resolve("HELM_CONF", "helm.conf", environ={},
                    exists=_exists_in(OLD + "/helm.conf"), warn=warned.append)
-    assert p == "/srv/helm/config/helm.conf"
+    assert p == cp.DEFAULT_CONFIG_DIR + "/helm.conf"
     p = cp.resolve("HELM_CONF", "helm.conf", environ={"HELM_CONF": OLD + "/helm.conf"},
                    exists=lambda _p: True, warn=warned.append)
     assert p == OLD + "/helm.conf"                       # explicit still wins, but is not a "legacy" read
@@ -149,3 +152,24 @@ def test_legacy_key_restores_the_old_fallback_and_reads_the_environment(monkeypa
     p = cp.resolve("HELM_ROUTES", "helm-routes.yaml", exists=_exists_in(OLD + "/helm-routes.yaml"),
                    warn=warned.append)
     assert p == OLD + "/helm-routes.yaml" and cp.legacy_in_use() == [p] and len(warned) == 1
+
+
+def test_log_dir_follows_helm_log():
+    """HELM-494 L2: log-file defaults go beside HELM_LOG; /var/log/helm when it is unset or bare."""
+    assert cp.log_dir({}) == "/var/log/helm"
+    assert cp.log_dir({"HELM_LOG": "route.jsonl"}) == "."          # beside the route log, in the working dir
+    assert cp.log_dir({"HELM_LOG": "  "}) == "/var/log/helm"
+    assert cp.log_dir({"HELM_LOG": " /home/u/helm/log/route.jsonl "}) == "/home/u/helm/log"
+
+
+def test_no_fixed_install_path_in_code_defaults():
+    """HELM-494 L1/L2/L3: no code default names /srv/helm or /var/log/helm except DEFAULT_LOG_DIR."""
+    import re
+    root = Path(__file__).resolve().parents[1]
+    hits = []
+    for rel in ("helm-proxy-v2.py", "lib/config_paths.py", "lib/helm_search/config.py", "helm_monitor/config.py"):
+        for n, line in enumerate((root / rel).read_text().splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if re.search(r'["\'](/srv/helm|/var/log/helm)[/"\']', code) and "DEFAULT_LOG_DIR =" not in code:
+                hits.append(f"{rel}:{n}")
+    assert hits == [], hits

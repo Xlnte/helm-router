@@ -11,12 +11,19 @@ dynamic = ["version"]
 description = "HELM: priority-ordered LLM routing proxy for local Ollama with cloud escape, thermal and memory admission"
 license = "Apache-2.0"
 readme = "README.md"
+authors = [{name = "The HELM Authors"}]
 requires-python = ">=3.12"
 dependencies = ["pyyaml>=6"]
 
+[project.urls]
+Homepage = "https://github.com/Xlnte/helm-router"
+Source = "https://github.com/Xlnte/helm-router"
+Issues = "https://github.com/Xlnte/helm-router/issues"
+Changelog = "https://github.com/Xlnte/helm-router/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 db = ["psycopg2-binary>=2.9"]          # lounge/bags Postgres writer (off by default)
-telemetry = ["requests>=2.31"]         # telemetry/ ingest (Spark-specific, see docs)
+telemetry = ["requests>=2.31"]         # telemetry/ ingest (reference-deployment add-on, see docs)
 dev = ["pytest>=8", "ruff>=0.5"]
 
 [tool.setuptools]

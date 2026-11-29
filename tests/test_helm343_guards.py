@@ -11,6 +11,7 @@ import pytest
 from _search_rig import ROOT, Rig, _b, _search_cfg
 from lib.helm_search import handle
 from lib.helm_search.config import parse_search_config
+from lib import config_paths
 from lib.helm_search.ctx import COUNTERS, build_ctx
 from lib.helm_search.guards import (GUARD_AGENT_ID, GUARD_NUM_PREDICT, GuardRunner, VerdictCache, judge_b1, judge_b2,
                                     parse_json_object)
@@ -247,7 +248,17 @@ def test_denylist_unusable_is_logged_at_reload_and_guards_are_told(monkeypatch, 
 @pytest.mark.parametrize("val", [None, "", False])
 def test_audit_null_disables_and_default_path_is_service_user_readable(val):
     assert parse_search_config({"refused_audit": {"plaintext_file": val}}).refused_audit["plaintext_file"] == ""
-    assert parse_search_config({}).guard["denylist_file"].startswith("/srv/helm/config/")
+    assert parse_search_config({}).guard["denylist_file"].startswith(config_paths.config_dir() + "/")
+
+
+def test_denylist_and_audit_defaults_follow_config_dir_and_helm_log(monkeypatch):
+    """HELM-494 L2: the run that set HELM_CONFIG_DIR still looked for the denylist under /srv/helm/config."""
+    monkeypatch.setenv("HELM_CONFIG_DIR", "/x/cfg")
+    monkeypatch.setenv("HELM_LOG", "/x/log/route.jsonl")
+    cfg = parse_search_config({})
+    assert cfg.guard["denylist_file"] == "/x/cfg/helm-search-denylist.sha256"
+    assert cfg.refused_audit["plaintext_file"] == "/x/log/search-refused.jsonl"
+    assert parse_search_config({"guard": {"denylist_file": "/y/d"}}).guard["denylist_file"] == "/y/d"
 
 
 def test_proxy_splice_local_route_in_process_and_reload_guarded():
@@ -329,3 +340,14 @@ def test_semantic_guard_names_still_build_and_event_reports_served_model(grig):
     s, _out = _call(grig, _b("who is the CEO of Anthropic"))
     calls = [e for e in grig.events if e.get("event") == "search_guard_call"]
     assert s == 200 and [e["served_model"] for e in calls] == ["hf.co/unsloth/Bolt-E4B", None]
+
+
+def test_shipped_example_does_not_pin_denylist_or_audit_paths(monkeypatch):
+    """HELM-494 F2: the example routes file must not override the computed defaults with reference paths."""
+    import yaml
+    monkeypatch.setenv("HELM_CONFIG_DIR", "/x/cfg")
+    monkeypatch.setenv("HELM_LOG", "/x/log/route.jsonl")
+    raw = yaml.safe_load((ROOT / "config" / "helm-routes.yaml.example").read_text())
+    cfg = parse_search_config(raw["search"])
+    assert cfg.guard["denylist_file"] == "/x/cfg/helm-search-denylist.sha256"
+    assert cfg.refused_audit["plaintext_file"] == "/x/log/search-refused.jsonl"

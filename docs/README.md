@@ -66,8 +66,22 @@ It does not stream, it has no user accounts or TLS, it runs as one process on on
 - **Evidence.** Statements are checked against the 3.1 source (4.0 additions come from the CHANGELOG and commit log and are marked) and cite a file or function. Where something could not be checked, the text says *not exercised*, *not established* or *unverified*.
 - **How the examples were produced.** Responses shown in [API.md](API.md) came from a real run of this release against a stub Ollama server, not from memory.
 - **Line numbers** refer to `helm-proxy-v2.py` at release 3.1, were not re-checked at 4.0, and will drift. Function names are the stable handle.
-- **Placeholders.** `/opt/helm` (code), `/opt/helm/config`, `/etc/helm/helm-proxy.env`, `/var/log/helm`, the service user `helm`, and `<your-helm-repo-url>` are suggested defaults for your machine, not requirements.
+- **Placeholders.** `/opt/helm` (code), `/opt/helm/config`, `/etc/helm/helm-proxy.env`, `/var/log/helm`, and the service user `helm` are suggested defaults for your machine, not requirements.
 - **Hardware.** HELM was tuned on a single 128 GB unified-memory NVIDIA GB10 machine. The temperature and contiguous-memory numbers belong to that machine. On other hardware measure and retune, or switch the gate off (see [CONFIGURATION.md](CONFIGURATION.md#6-waiting-room-and-thermal-gate)).
+
+## Names you will meet
+
+The code, config examples and reference pages use the reference deployment's vocabulary. What the names mean:
+
+| Name | Meaning |
+|---|---|
+| `PRESI`, `HELM_PRESI_BOT_TOKEN`, `HELM_PRESIDENT_TG_CHAT_ID` | the operator's Telegram chat bot, used for cloud-call approvals and alerts. Unset = no approvals asked (cloud stays closed) and no chat alerts. |
+| census | the reference deployment's application registry; `cloud_policy` and caller grants were read from it. HELM runs without it. |
+| `FORGE` | the local path: requests served by Ollama on this machine. |
+| `spark_only`, `USE_SPARK_LLMS_ONLY`, `/healthz` field `spark_only_mode` | local-only mode: refuse every cloud lane. "Spark" is the reference machine. |
+| VP-class | the deployment's advisory agents, one set of callers with their own priority. |
+| `HELM-123` | a ticket in HELM's own tracker, kept as change history. Other prefixes (`INFRA-`, `MEMSYS2-`, `EMVR-` and similar) are neighbouring trackers in the same deployment. |
+| `<old-home>`, `<helm-host>`, `<secrets-dir>`, `<service-user>`, `<operator>` | values from the reference deployment, removed for publication. Read them as "your equivalent". |
 
 ## Status of the packaging
 

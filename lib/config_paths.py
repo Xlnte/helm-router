@@ -2,13 +2,13 @@
 
 Why this exists: until 2.24 every HELM config default pointed into the service
 user's home directory (<old-home>/helm.conf, helm-routes.yaml, ...). INFRA-464
-moves all HELM config out of that directory into /srv/helm/config (secrets go
+moves all HELM config out of that directory into <install dir>/config (secrets go
 to <secrets-dir>/helm-proxy.env, never into a config file and never into git).
 
 Resolution order for every config file, most specific first:
 
   1. the file's own env var (HELM_CONF, HELM_ROUTES, ...)        -- unchanged
-  2. $HELM_CONFIG_DIR/<name>  (HELM_CONFIG_DIR default /srv/helm/config)
+  2. $HELM_CONFIG_DIR/<name>  (HELM_CONFIG_DIR default <install dir>/config, HELM-494)
   3. LEGACY: $HELM_LEGACY_CONFIG_DIR/<name>, ONLY if HELM_LEGACY_CONFIG_DIR is
      set, (2) does not exist and (3) does. Unset (the default, HELM-408 D11)
      disables this step: no legacy read, nothing recorded. Deprecated
@@ -25,7 +25,11 @@ import os
 import sys
 from typing import Callable, Mapping, Optional
 
-DEFAULT_CONFIG_DIR = "/srv/helm/config"
+# HELM-494 L2: the install directory is the parent of lib/ (this file's directory), not a fixed path.
+HELM_HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+DEFAULT_CONFIG_DIR = os.path.join(HELM_HOME, "config")
+# Log files default beside HELM_LOG; with HELM_LOG unset, here.
+DEFAULT_LOG_DIR = "/var/log/helm"
 # HELM-408 D11: the legacy directory is configuration, not a code default. Empty = step 3 off.
 LEGACY_DIR_ENV = "HELM_LEGACY_CONFIG_DIR"
 
@@ -46,6 +50,17 @@ _legacy_hits: list[str] = []
 def config_dir(environ: Optional[Mapping[str, str]] = None) -> str:
     env = os.environ if environ is None else environ
     return (env.get("HELM_CONFIG_DIR") or DEFAULT_CONFIG_DIR).rstrip("/") or "/"
+
+
+def log_dir(environ: Optional[Mapping[str, str]] = None) -> str:
+    """HELM-494 L2: the directory of HELM_LOG, or DEFAULT_LOG_DIR when HELM_LOG is unset or has no directory.
+    Default paths for incident logs, spools and audit files are built from this, so one HELM_LOG moves them all.
+    A bare file name (``route.jsonl``) means the working directory, as it does for the route log itself."""
+    env = os.environ if environ is None else environ
+    log = (env.get("HELM_LOG") or "").strip()
+    if not log:
+        return DEFAULT_LOG_DIR
+    return os.path.dirname(log) or "."   # a bare file name is written in the working directory; so are its siblings
 
 
 def legacy_config_dir(environ: Optional[Mapping[str, str]] = None) -> str:

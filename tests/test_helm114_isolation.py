@@ -41,6 +41,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_helm_thermal_pressure as _thermal  # reuse its extraction sets (path inserted above)
+from _proxy_paths import add_proxy_paths  # noqa: E402
 
 _SRC = Path(os.environ.get("HELM114_SRC") or
             (Path(__file__).resolve().parent.parent / "helm-proxy-v2.py"))
@@ -194,6 +195,7 @@ def _load(tmp_path, monkeypatch):
         "_provider_class": lambda p, m: "local",
         "_is_free_cap_exhausted": lambda *a: False,
     }
+    add_proxy_paths(ns)  # HELM-494: names the path defaults read
     exec(compile(mod, str(_SRC), "exec"), ns)  # noqa: S102 — harness precedent (test_helm73)
     ns["_events"] = events
     ns["_sent"] = sent

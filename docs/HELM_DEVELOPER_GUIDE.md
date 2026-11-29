@@ -9,7 +9,7 @@ Citations point at files and functions in this repository. Where the repository 
 You need Python 3.12 and `git`. You do **not** need Ollama, a GPU, or Postgres to develop HELM or to run its tests.
 
 ```bash
-git clone <your-helm-repo-url> helm && cd helm
+git clone https://github.com/Xlnte/helm-router.git helm && cd helm
 python3 -m venv .venv && . .venv/bin/activate
 pip install pyyaml pytest
 python3 -m pytest -q -p no:cacheprovider tests telemetry/tests
