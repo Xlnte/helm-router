@@ -308,7 +308,7 @@ def test_unattainable_hold_raises_alarm_after_600s():
                 "evictable": [], "pending_bytes": 0}) is False
     assert att({"action": "defer", "reason": "no_fit", "blocking": [], "evictable": ["m"]}) is True
     assert att({"action": "defer", "reason": "psi_high"}) is True           # transient gate
-    now = time.monotonic()
+    now = float(round(time.monotonic()))   # HELM-494 C6: whole-second base; (now+1)-(now-599) can be 599.999... < 600
     old, young = _entry(ns, 2, 1, ticket="old"), _entry(ns, 2, 2, ticket="young")
     old.update(attainable=False, since=now - 601)
     young.update(attainable=False, since=now - 599)
