@@ -1,0 +1,55 @@
+# HELM fetch-routing protocol — DISTINCT from helm-routes.yaml (model routing).
+# platform spec §7.1/§7.3. Shares HELM auth + cost/audit logging + the advisory agents gate,
+# but model-selection and fetch-selection logic never intermix.
+#
+# STAGED — install target: <old-home>/helm-fetch-routes.yaml (<service-user>-owned).
+# Apply in the activation pass (sudo/<service-user> + code review). The proxy does not
+# read this yet; creating it is safe and non-disruptive.
+#
+# version 1 — 20260521
+
+version: 1
+
+# Source class -> acquisition tool. firefox-esr is the default; cloud crawl
+# (Firecrawl) is per-run operator-gated and deferred.
+fetch_routes:
+  web:
+    description: Arbitrary web pages, default acquisition
+    tool: firefox-esr
+    mode: headless
+    quarantine: true            # prompt-injection quarantine before any agent reads
+
+  web_js_or_sitemap:
+    description: Pages needing JS render or a site map crawl
+    tool: firecrawl
+    endpoint: http://127.0.0.1:18805    # firecrawl-mcp (deployed, policy-gated)
+    gate: per_run_operator              # platform spec §2.3 / §7.3 — per-run approval, deferred
+    requires: FIRECRAWL_API_KEY    # SHELVED to June (credential provisioning)
+    quarantine: true
+    cost_thresholds: { warning: operator_notify, critical: kill_switch }
+
+  video:
+    description: Video URLs (transcript/metadata)
+    tool: yt-dlp
+    cookies: chrome
+    pipeline: example-ocr              # <ops-tree>/platform/example-ocr (existing)
+    quarantine: false
+
+  api:
+    description: Source exposes a real API — prefer it over scraping
+    tool: direct_api
+    quarantine: false
+
+  spark_headless:
+    description: Spark-side headless render
+    tool: firefox-esr
+    mode: headless
+    quarantine: true
+
+# Hard rules (shared with model protocol):
+#  - No Playwright/Selenium/Puppeteer (an operator-ruled anti-pattern). firefox-esr only for headless.
+#  - All scraped web content is quarantined before any agent reads it (FORGE §14.2).
+#  - Every fetch logs to the shared audit/cost surface (agent, source_class, tool, latency, status).
+defaults:
+  default_route: web
+  on_blocked: { status: ERROR, surface_reason: true }   # no-silent-failure

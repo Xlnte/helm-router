@@ -1,0 +1,912 @@
+# HELM routing configuration — sole authority for model/provider selection.
+# VPs do not name providers. They classify tasks; HELM decides.
+#
+# ============================================================================
+# CLOUD-CASCADE PER-APP PERMISSIONS (spec 2026-07-18_helm-cloud-cascade v1, §5)
+# — added 20260718; REVISED 20260718-2: llm_access is an ORDERED
+# PREFERENCE LIST from {free, cdp, paid, FORGE}, not a set-filter.
+# Every CLOUD_* tier carries a `modality: free|cdp|paid` tag. Local
+# (provider: ollama) tiers ARE the FORGE modality implicitly — no tag needed.
+# pick_tier_chain() -> order_tiers_by_access() emits the chain in the caller
+# app's llm_access LIST ORDER (helm-apps.yaml, synced from the census table), each
+# modality's tiers grouped, first success wins at dispatch. FORGE sits at its
+# listed position — usually TERMINAL for cloud-permitted apps (e.g. the reference consumer app
+# [free, cdp, FORGE] = free cloud first, then cdp, local LAST — free cloud
+# offloads the Spark GPU). Free rung gets rotation + account-wide free-cap
+# short-circuit (ported from the reference consumer app src/openrouter_llm.py).
+# Default / unknown / legacy app_id (and empty []) => ["FORGE"] => local-only.
+# A cloud tier with NO modality tag is ALWAYS dropped (fail closed).
+# helm.conf CLOUD_MASTER falsy/absent => every chain collapses to FORGE only.
+# HELM-226/95 (20261101): the CLOUD_FREE / CLOUD_PREMIUM tiers and every `cloud_tier:` reference were
+# deleted; classifications are local-only (the MiniMax lane CLOUD_MINIMAX is dispatched separately,
+# HELM-201). dispatch()-level gates (spark_only, panic gate, v3 human-escape) are UNCHANGED.
+# ============================================================================
+
+# Task classifications — each has a local tier and a cloud tier.
+# HELM picks local vs cloud based on lane + GPU state + cost policy.
+
+# ============================================================================
+# CODER TIERS — /sw build model policy (decision 2026-06-15). RECORDED HERE, and see
+#   <ops-tree>/crm/sw_build_loop.py (DEV_MODEL_REGULAR/_ESCALATE).
+# LOGIC: small fast coder (LOCAL_CODER_SMALL = gemma-4-abliterated:e2b, 68/100, ~2min) runs
+#   EVERY build first; escalate to heavy coder (LOCAL_CODER = Qwen3.6-abliterated:35b, 76/100,
+#   ~4min) on bugs / test failures / logic-flow errors; then frontier (claude_code). The 27b is
+#   DROPPED (75-77/100 but ~5x slower than the 35b — dominated).
+# WHO DRIVES IT: HELM DEFINES the tier->model mapping (source of truth, below). INTENDED: /sw build
+#   applies them per rung via OpenClaw --model. *** OPEN 2026-06-15: gateway REJECTS --model overrides
+#   for agent dev (not allowed, both e2b+35b) -> build currently uses agent DEFAULT (27b). Needs agent
+#   override-allowlist / separate dev-small+dev-heavy agents / HELM-with-task_type. ***  Note: per-rung
+#   escalation is the build (retry-on-test-fail), NOT HELM tier-fallback (HTTP-error failover).
+# LINKED CONFIG CHANGE: e2b was ADDED to <old-home>/.openclaw/openclaw.json
+#   models.providers.ollamadirect.models (2026-06-15) so --model e2b is allowed for agent dev.
+#   (JSON has no comments — recorded here + in the HELM systems runbook instead.)
+# ============================================================================
+classifications:
+  coding:
+    description: Code write/edit/diff/patch/review/refactor
+    prefer: claude_code
+    local_tier: LOCAL_CODER
+
+  coding_light:
+    description: Fast first-pass coding (small local coder). BUILD ladder rung A before LOCAL_CODER (35b).
+    local_tier: LOCAL_CODER_SMALL
+
+  synthesis:
+    description: Multi-source reasoning, strategic analysis, executive summaries
+    local_tier: LOCAL_HEAVY
+
+  extraction:
+    # HELM-242 (20261014 operator): structured extraction from long threads (the crawler Reddit money signals).
+    # Reddit bake-off 134 threads / 3 blind graders: gemma-4-26B-A4B Q8 quality 514 vs Qwen3.6-35b 449, invalid
+    # signals 6 vs 26, failures 3 vs 7.
+    # LOCAL ONLY. LOCAL_HEAVY stays Qwen3.6 35b until gemma passes the standard general/review/coder benches.
+    description: Structured JSON extraction from long forum threads (money signals). Local only.
+    local_tier: LOCAL_EXTRACT
+
+  drafting:
+    description: Writing emails, posts, proposals, replies, narratives. LOCAL ONLY (FORGE writing lock 20260522)
+    local_tier: LOCAL_MID
+
+  email_draft:
+    description: Email reply/compose, the operator's correspondence. LOCAL ONLY.
+    local_tier: LOCAL_MID
+
+  dm_draft:
+    description: LinkedIn DM / outreach. LOCAL ONLY.
+    local_tier: LOCAL_MID
+
+  personal_writing:
+    description: Documents, notes, narratives in the operator's voice. LOCAL ONLY.
+    local_tier: LOCAL_MID
+
+  summarization:
+    description: Email summaries, the memory service memory extraction, entity extraction, digest rollups
+    local_tier: LOCAL_UNFILTERED_FAST
+
+  retrieval:
+    description: Search, lookup, RAG over knowledge base, fact recall
+    local_tier: LOCAL_LIGHT
+
+  triage:
+    description: Classification, routing, short response, quick acknowledgment
+    local_tier: LOCAL_TINY
+
+  vision:
+    description: Image/screenshot analysis
+    local_tier: LOCAL_VISION
+
+  ocr:
+    # General OCR — text extraction from images. Primary the OCR app classification.
+    # Lock 2026-05-02 per <ops-tree>/bench/20260502_example-ocr-bench.md
+    # 19-engine bake-off: LightOnOCR-2:1b won at 32% critical recall, 1.5GB,
+    # 2.6s mean, structured md/LaTeX/HTML output. Tied with granite3.2-vision:2b
+    # on recall but faster by 2x and smaller by 40%.
+    description: General OCR — extract text from images, screenshots, scanned docs
+    local_tier: LOCAL_OCR_PRIMARY
+    # cloud OCR removed (HELM-226): local-first by design
+
+  ocr_charts:
+    # Chart-class OCR — bar/line/pie chart titles, axis labels, legend text.
+    # the OCR app content-class router (CLIP zero-shot per spec §6) chooses this
+    # classification for chart-class scenes. minicpm-v emits full structured
+    # schema (Title/Subtitle/Y-axis/X-axis/data points) — best chart OCR by 9/12 wins.
+    description: Chart OCR — structured extraction of titles/axes/legends/values
+    local_tier: LOCAL_OCR_CHARTS
+
+# Tiers resolve to actual models at runtime. Kept separate so provider/model
+# can change without touching classification logic or role specs.
+# HELM-248 (v2.22, 20261015): the Ollama call timeout is resolved from the TIER, in this order:
+#   timeout_s: <int seconds>   explicit per-tier timeout (hot-reloaded)
+#   context_window >= 131072   heavy lane -> helm.conf HELM_TIMEOUT_HEAVY_S (300)
+#   else                       legacy model-NAME rules (131k/35b/qwen3.6/laguna/coder-next/nemotron -> heavy,
+#                              anything else -> HELM_TIMEOUT_FAST_S 120). Never add a model name there; set timeout_s.
+tiers:
+  CLOUD_MINIMAX:                   # HELM-201 (20261006): dispatched by _call_minimax only; no modality tag ON PURPOSE (never in a classification chain)
+    provider: minimax
+    model: MiniMax-M3
+    context_window: 131072
+  # Models below VERIFIED present via `ollama list` on 2026-04-18.
+  # Tier rebalance 2026-04-18 (per <ops-tree>/bench/ run 20260418-0014):
+  #   - g4u-mem consolidates MID, LIGHT, TINY (+ _FAST unchanged) → one warm model 90% of day
+  #   - HEAVY swapped 120b → gnremy 35b-a3b (smaller, faster, abliterated, same role)
+  #   - LOCAL_UNFILTERED removed — merged into HEAVY (they pointed at the same model)
+  #   - CODER swapped gemma4:26b → huihui_ai/qwen3-coder-next-abliterated:q4_K (coder-specific, abliterated, 0% general hallu)
+  #     NOTE: old CLAUDE.md flag "qwen3-coder-next flagged for hallucination (code-only)" still possible — 50-case hallu test is general QA, not code-specific. Trust but verify on real code.
+  LOCAL_CODER:
+    provider: ollama
+    model: qwen3-coder-next:q4_K_M   # 20261001 operator: SWE #2 (Aider Polyglot, 10 problems x 3 runs) — coder-next 33% full-pass, 15.4 s median, 71 C vs laguna 10% / 157.9 s / 75.6 C. Was laguna-xs.2-131k (2026-06-16 operator: SparkCodeBench V1 26.88/30 + V2 8.95/10; baked num_ctx=131072 variant of laguna-xs.2:q8_0). Repointed by operator order 20261001 16:00
+    context_window: 131072   # 20261001: model native = 262144 (`/api/show` qwen3next.context_length); held at 131072 = prior coder window, injected as num_ctx. Raising to 256K is a separate measured change (SWE2 report rec #1, MEDIUM) — not part of the repoint. 2026-06-22 operator: coder needs full window; declared here for HELM KV-fit math.
+  LOCAL_CODER_SMALL:
+    provider: ollama
+    model: huihui-e2b-131k   # 2026-06-15 operator: SMALL FAST CODER (68/100, 4.4GB, ~2min, warm). /sw build rung A (always first). Escalates to LOCAL_CODER (35b) on test failure. See CODER TIERS block at top.
+    context_window: 131072   # 2026-06-22 operator: LOCAL_CODER_SMALL needs large window for code; -> huihui-e2b-131k (131k lane functional via auto-parallel)
+  LOCAL_HEAVY:
+    provider: ollama
+    model: huihui_ai/Qwen3.6-abliterated:35b   # 2026-06-16 operator: HEAVY=general/review -> 35b (faster 74t/s, review score 8.3); laguna is CODER-only (coding specialist, slower)
+    context_window: 131072
+  LOCAL_EXTRACT:
+    # HELM-242 (20261014 operator order): gemma-4 26B-A4B (MoE, 4B active) Q8_0, 28 GB on disk, native ctx 262144.
+    # Serves ONLY classification `extraction` (helm/extract + agent_overrides example-extract). Tier3 on-demand
+    # (OLLAMA_KEEP_ALIVE), NOT pinned. Ollama tag capabilities: tools, completion, vision — NO thinking, so Ollama
+    # never injects <|think|>. SAMPLING CAVEAT (HELM-240 class): /route forwards the caller's top-level
+    # temperature/max_tokens unmapped, Ollama ignores them, and this tag's Modelfile sets only stop tokens, so the
+    # model runs at Ollama defaults (temperature 0.8, top_p 0.9, top_k 40, num_predict unbounded) — NOT the
+    # bake-off profile (1.0 / 0.95 / 64, num_predict 32768). Same pre-existing behaviour LOCAL_HEAVY has today.
+    # Rollback: delete this tier + the `extraction` classification + helm/extract + the example-extract override, /reload.
+    provider: ollama
+    model: hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0
+    context_window: 131072   # same window as LOCAL_HEAVY so the same threads fit; bake-off ran at num_ctx 131072
+    timeout_s: 900   # HELM-248 (20261015): was 120 by the model-NAME fallback (gemma matches no heavy hint) -> 31x 502 at 120 s, TWF 24/30 threads lost. 900 = TWF client TWF_HELM_TIMEOUT_MS; evidence: 200s took 37-98 s with max_tokens 8192, cold load 28 GB + 131k prompt eval + 8192 output can exceed 300 s (HELM-229 saw a 910 s cold load once).
+  # ---- TEMPORARY decision 20261027 grader test — remove after (JSCT grader model test). ----
+  # Reached ONLY via agent_overrides example-jobs-grader-test-a / -ornith9 below. No classification,
+  # semantic name or residency entry points here. memfit sizes from /api/tags; contig gate as usual.
+  # timeout_s explicit: the 9B name matches no heavy hint and would fall to the 120 s fast lane (HELM-248).
+  TEST_ORNITH35:
+    provider: ollama
+    model: hf.co/mradermacher/Ornith-1.5-35B-A3B-abliterated-i1-GGUF:Q4_K_S   # 19.9 GB on disk
+    context_window: 32768
+    timeout_s: 900
+  TEST_ORNITH9:
+    provider: ollama
+    model: hf.co/mradermacher/Ornith-1.5-9B-uncensored-GGUF:Q8_0   # 10.2 GB on disk
+    context_window: 32768
+    timeout_s: 900
+  # ---- end TEMPORARY decision 20261027 grader test ----
+  # ---- TEMPORARY MAIL-18b 20261028 second batch tiers — remove after (--remove). ----
+  TEST_EMAIL_QWEN38:
+    provider: ollama
+    model: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+    context_window: 16384
+    timeout_s: 900
+  TEST_EMAIL_GPTOSS:
+    provider: ollama
+    model: hf.co/unsloth/gpt-oss-20b-GGUF:Q4_K_M
+    context_window: 16384
+    timeout_s: 900
+  TEST_EMAIL_GLM47:
+    provider: ollama
+    model: hf.co/unsloth/GLM-4.7-Flash-GGUF:Q4_K_M
+    context_window: 16384
+    timeout_s: 900
+  TEST_EMAIL_BOLT:
+    provider: ollama
+    model: hf.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q8_K_XL
+    context_window: 16384
+    timeout_s: 900
+  TEST_EMAIL_MISTRAL32:
+    provider: ollama
+    model: hf.co/unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF:Q4_K_M
+    context_window: 16384
+    timeout_s: 900
+  # ---- end TEMPORARY MAIL-18b tiers ----
+  # ---- TEMPORARY MAIL-18 20261028 email summary bake-off — remove after (--remove). ----
+  # Reached ONLY via agent_overrides example-mail-test-* below.
+  TEST_EMAIL_NEMOTRON:
+    provider: ollama
+    model: hf.co/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:UD-Q4_K_M
+    context_window: 16384
+    timeout_s: 900
+  TEST_EMAIL_LFM25:
+    provider: ollama
+    model: hf.co/LiquidAI/LFM2.5-24B-A2B-GGUF:Q4_K_M
+    context_window: 16384
+    timeout_s: 900
+  # ---- end TEMPORARY MAIL-18 tiers ----
+  # MAIL-18 / CCU-53 (decision 20261029 18:3x "Switch CRM email summaries from N3.5 to Bolt E4B"): PRODUCTION tier for
+  # CRM email summaries, Nemotron 3.5 Bolt E4B (9.2 GB). Was Nemotron 3.5 Lightning 30B-A3B UD-Q4_K_M (25.3 GB) from
+  # 20261029 00:03; gemma-4 31B blind grading, same 197 emails: invented 1 vs 17, ACTION right 179 vs 164.
+  # Reached ONLY via agent_overrides crm-example-summary below; no classification / semantic / residency entry,
+  # so it is COLD-LOADED per use (main Ollama, KEEP_ALIVE 120 s). Spec = the MAIL-18 bake-off tier
+  # TEST_EMAIL_BOLT. The caller sends think false itself (crm helm_route).
+  # Rollback: delete this tier + the crm-example-summary override, GET /reload -> back to LOCAL_UNFILTERED_FAST (e2b).
+  #
+  LOCAL_EMAIL_SUMMARY:
+    provider: ollama
+    model: hf.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q8_K_XL   # 9.2 GB on disk (= TEST_EMAIL_BOLT spec)
+    context_window: 16384
+    timeout_s: 900
+  # JSCT-214 (decision 20261027 "use Ornith 35B Q4_K_S"; 20261028): PRODUCTION tier for the jobs app
+  # executive grader. Reached ONLY via agent_overrides example-jobs-exec-grade (drafting + synthesis) below;
+  # no classification / semantic name / residency entry. Same spec the 20261027-28 tuning test ran on
+  # (TEST_ORNITH35): the grader prompt is <= ~40k chars (rubric 16.8k + profile 1.6k + posting <= 20k,
+  # measured live 20261028), so 32768 ctx holds it; timeout_s explicit (HELM-248 fast-lane fallback).
+  # Native ctx of the GGUF is 262144 (ollama /api/show) if a wider lane is ever needed. The caller
+  # sends temperature 0 / think false itself (example-jobs/exec_grade.py call_helm). Rollback: delete this
+  # tier + the example-jobs-exec-grade override, GET /reload -> back to LOCAL_HEAVY (Qwen3.6 35b).
+  #
+  LOCAL_GRADER:
+    provider: ollama
+    model: hf.co/mradermacher/Ornith-1.5-35B-A3B-abliterated-i1-GGUF:Q4_K_S   # 19.9 GB on disk
+    context_window: 32768
+    timeout_s: 900
+  LOCAL_MID:
+    provider: ollama
+    base_url: http://127.0.0.1:11535   # HELM-235 20261013 (MEMSYS2-264): tiny pool, same as LOCAL_UNFILTERED_FAST; remove both lines to return to :11434
+    backend: tiny
+    model: huihui-e2b-16k   # 2026-06-13 operator: abliterated-e2b->abliterated:e2b (does images+summary; review score 8.0, OCR 20/22 @31s; abliterated-e2b slow at vision >120s/img)   # 2026-06-06 operator: consolidated onto abliterated:e2b (was gemma-4-ablit:e2b). One model for MID/LIGHT/TINY/UNFILT. VP 8.2, coder 72, 0% hallu, 4.4GB.
+    context_window: 16384   # 2026-06-06 operator: 8192->16384, covers example-dispatcher big-drafting outlier (max seen 11639 tok, helm_route_events). All abliterated-e2b tiers must match to avoid reload-thrash.
+  LOCAL_LIGHT:
+    provider: ollama
+    base_url: http://127.0.0.1:11535   # HELM-235 20261013 (MEMSYS2-264): tiny pool, same as LOCAL_UNFILTERED_FAST; remove both lines to return to :11434
+    backend: tiny
+    model: huihui-e2b-16k   # 2026-06-13 operator: abliterated-e2b->abliterated:e2b (does images+summary; review score 8.0, OCR 20/22 @31s; abliterated-e2b slow at vision >120s/img)   # 2026-06-06 operator: consolidated onto abliterated:e2b (was gemma-4-ablit:e2b). One model for MID/LIGHT/TINY/UNFILT. VP 8.2, coder 72, 0% hallu, 4.4GB.
+    context_window: 16384   # 2026-06-06 operator: 8192->16384, covers example-dispatcher big-drafting outlier (max seen 11639 tok, helm_route_events). All abliterated-e2b tiers must match to avoid reload-thrash.
+  LOCAL_TINY:
+    provider: ollama
+    base_url: http://127.0.0.1:11535   # HELM-235 20261013 (MEMSYS2-264): tiny pool, same as LOCAL_UNFILTERED_FAST; remove both lines to return to :11434
+    backend: tiny
+    model: huihui-e2b-16k   # 2026-06-13 operator: abliterated-e2b->abliterated:e2b (does images+summary; review score 8.0, OCR 20/22 @31s; abliterated-e2b slow at vision >120s/img)   # 2026-06-06 operator: consolidated onto abliterated:e2b (was gemma-4-ablit:e2b). One model for MID/LIGHT/TINY/UNFILT. VP 8.2, coder 72, 0% hallu, 4.4GB.
+    context_window: 16384   # 2026-06-06 operator: 8192->16384, covers example-dispatcher big-drafting outlier (max seen 11639 tok, helm_route_events). All abliterated-e2b tiers must match to avoid reload-thrash.
+  LOCAL_VISION:
+    # 2026-05-03: swapped qwen2.5vl:32b → granite3.2-vision:2b. Bench results
+    # 2026-05-03 (full v4 suite): granite3.2-vision:2b at 117 tok/s + 0:10 coder
+    # + 0% hallu + 2.4 GB VRAM (vs qwen2.5vl 32 GB observed up to 100 GB which
+    # exceeded the OCR app spec §11.5(c) ≤38 GB tiebreaker). Also tied with LightOnOCR
+    # for the OCR app OCR primary in the 19-engine bake-off.
+    # Bonus: qwen2.5vl:32b has been removed from disk; this swap prevents
+    # HELM /route 5xx on task_type=vision.
+    # 2026-06-05: swapped granite3.2-vision:2b -> qwen3-vl:4b per FORGE Vision Test v2.0.
+    #   granite scored LAST (WSCORE 0.332, TEDS 0.19); qwen3-vl:4b ranked #2 (0.858),
+    #   JSON 1.00, hallucination 0.08, 63 tok/s. Caveat: 4b can wedge/timeout on the
+    #   densest financial-table frames (returns empty) -- qwen3-vl:8b is the reliable
+    #   heavy alternative if dense data-frames dominate. Bench: <ops-tree>/forge-vision-test/
+    provider: ollama
+    model: qwen3-vl:4b
+    context_window: 16384   # bench used 49152; 16K ample for single-frame transcription, low VRAM
+  LOCAL_OCR_PRIMARY:
+    # the OCR app OCR primary — locked 2026-05-02 per Phase A bake-off
+    # Purpose-built OCR model. 1B params, 1.5GB VRAM, 2.6s mean latency.
+    # Output: structured md/LaTeX/HTML — directly consumable downstream.
+    # Full bake-off report: <ops-tree>/bench/20260502_example-ocr-bench.md
+    provider: ollama
+    base_url: http://127.0.0.1:11535   # HELM-235 20261013 (MEMSYS2-264): tiny pool, same as LOCAL_UNFILTERED_FAST; remove both lines to return to :11434
+    backend: tiny
+    model: huihui-e2b-16k   # 2026-06-13 operator: OCR PRIMARY=abliterated:e2b (resident small model -> no extra wall, 20/22). FALLBACK->LightOnOCR-2:1b on empty/fail is NOT auto-enforced by HELM tiers (local->local); needs caller/proxy retry. ocr_charts left on LightOnOCR.
+    context_window: 16384
+  LOCAL_OCR_CHARTS:
+    # Chart specialist — minicpm-v dominated chart-class structure (9/12 ⚠ vs LightOnOCR 3/12).
+    # Routed only for chart-class scenes by the OCR app's content-class router.
+    provider: ollama
+    model: Maternion/LightOnOCR-2:1b   # 2026-06-12 operator: charts also on LightOnOCR (qwen3-vl runaway on dense). Revisit qwen3-vl for charts-only later.
+    context_window: 16384
+  LOCAL_UNFILTERED_FAST:
+    # Aggressive uncensored Gemma4-e2b derivative. 4.4 GB disk, ~95 tok/s.
+    # g4u-mem = huihui_ai/gemma-4-abliterated:e2b base + num_ctx=8192
+    # Shrinks runtime footprint ~9.2GB → ~5GB vs the 131K-ctx default.
+    # Used ONLY for summarization/extraction workloads (see `summarization` classification).
+    # Not for reasoning, not for code. Hallucination test 2026-04-17: 2% rate over 50 cases.
+    # Rollback: full tag "huihui_ai/gemma-4-abliterated:e2b" (9.2GB loaded)
+    #   → phi4-mini (Microsoft, grade B memo quality)
+    #   → gemma4:e4b (Google, grade A memo quality)
+    provider: ollama
+    base_url: http://127.0.0.1:11535   # HELM-219 20261008: tiny Ollama pool (ollama-pool@tiny); remove both lines to return to :11434
+    backend: tiny
+    model: huihui-e2b-16k   # 2026-06-13 operator: abliterated-e2b->abliterated:e2b (does images+summary; review score 8.0, OCR 20/22 @31s; abliterated-e2b slow at vision >120s/img)   # 2026-06-06 operator: set to abliterated:e2b (was e4b — drift; comment had described abliterated-e2b). VP 8.2, 99.5 t/s, 4.4GB. 0% hallu (fresh n=10 2026-06-06; April 2% was stale).
+    context_window: 16384   # 2026-06-06 operator: 8192->16384, covers example-dispatcher big-drafting outlier (max seen 11639 tok, helm_route_events). All abliterated-e2b tiers must match to avoid reload-thrash.
+  # ---- CLOUD TIERS ------------------------------------------------------------
+  # HELM-226 + HELM-95 (decision 20261101): CLOUD_PREMIUM and CLOUD_FREE (nvidia/nemotron-3-* :free, gone from
+  # OpenRouter) and the CLOUD_CDP placeholder were DELETED, together with the nine inert `cloud_tier:`
+  # lines in `classifications:`. The only cloud tier is CLOUD_MINIMAX (top of `tiers:`, HELM-201,
+  # dispatched by _call_minimax only). A classification that names a tier which is not defined here is
+  # logged by pick_tier_chain as route_unknown_tier (error_id HELM-ROUTE-UNKNOWN-TIER) and counted.
+  # The OpenRouter provider code and its free-model rotation list (_call_openrouter) stay: HELM-109/105.
+
+# ============================================================================
+# SEMANTIC MODEL NAMES (HELM-14, 20260817) — size-name resolution layer.
+# Callers may pass `model: helm/<name>` on ANY chat endpoint (/route, /api/chat,
+# /v1/chat/completions, /api/generate) or embeddings endpoint (/v1/embeddings,
+# /api/embed) and HELM resolves it here. ONLY the "helm/" prefix triggers
+# resolution — literal model names (nomic-embed-text, huihui-e2b-16k, ...)
+# behave exactly as before. Unknown helm/* => 400 listing the valid names.
+#
+# Chat names carry `classification:` — they resolve through the FULL routing
+# machinery (classification -> tier chain -> agent_overrides, abliterated
+# lock, lanes, fallback), so the concrete model stays governed by the tiers
+# above and never drifts into a second hardcoded roster. A semantic model
+# name OVERRIDES any task_type also present on the request (logged).
+#
+# `helm/embed` carries `embed_model:` — a CONCRETE model, valid ONLY on the
+# embeddings endpoints (chat use => 400). Chat names are likewise refused on
+# the embeddings endpoints (400) so a chat model can never mint vectors.
+#
+# *** EMBEDDING-SPACE WARNING — READ BEFORE EVER CHANGING helm/embed ***
+# A semantic embed name is a vector space. Every caller that STORES vectors
+# under it must be re-embedded before it is repointed, or similarity search
+# silently compares vectors from two spaces. Do not change it without a
+# operator-approved full re-embed plan.
+# HELM-237 / MEMSYS2-262 wave 4 (20261029, plan approved by the operator
+# 20261028 00:40): helm/embed => qwen3-embedding:0.6b-q8_0 (1024-dim), the
+# platform's one remaining general embedder after the exit waves. Evidence
+# for the repoint: route.jsonl 20261022-29 shows ZERO production callers of
+# `model: helm/embed` (only the helm-280/282 deploy-verify probes, which
+# store nothing), so no stored-vector space moved. Before this it was
+# nomic-embed-text (768-dim, HELM-14 20260817) because the proxy's default
+# embed model was nomic; that default and this name now agree on qwen3.
+# Old-model callers still on LITERAL names (not affected by this entry):
+# example-memory-index-embed -> mxbai-embed-large (YKP-25), example-jobs-embed -> nomic-embed-text
+# (JSCT-211). Both leave with wave 5 (`ollama rm`, operator go, 48 h zero-call gate).
+# ============================================================================
+semantic_models:
+  helm/cloud:
+    classification: synthesis       # HELM-201: local fallback chain; see cloud_lane
+    cloud_lane: explicit            # HELM-201: handler prepends CLOUD_MINIMAX (policy-gated; 403 cloud_refused if not permitted)
+    description: "MiniMax M3 via api.minimax.cn (China API) through HELM; never memory/embeddings; disclaimer appended"
+  helm/small:
+    classification: triage          # -> LOCAL_TINY   (huihui-e2b-16k, warm fast path)
+    description: smallest/fastest general model — triage, quick calls
+  helm/large:
+    classification: synthesis       # -> LOCAL_HEAVY  (Qwen3.6-abliterated:35b)
+    description: heaviest general reasoning model
+  helm/extract:
+    classification: extraction      # -> LOCAL_EXTRACT (gemma-4-26B-A4B Q8_0; HELM-242 20261014) — long-thread structured extraction
+    description: structured JSON extraction from long forum threads (the crawler money signals); local only
+  helm/coder:
+    classification: coding          # -> LOCAL_CODER  (qwen3-coder-next:q4_K_M since 20261001, was laguna-xs.2-131k; CLAUDE_CODE prefer-rung ahead of it, see HELM-21)
+    description: strongest local coder
+  helm/summary:
+    classification: summarization   # -> LOCAL_UNFILTERED_FAST (huihui-e2b-16k)
+    description: summarization/extraction lane
+  helm/embed:
+    embed_model: qwen3-embedding:0.6b-q8_0   # 1024-dim — HELM-237 wave 4; DO NOT CHANGE without full re-embed plan (warning block above)
+    description: default embedder (1024-dim qwen3-embedding space; was nomic-embed-text 768-dim until 20261029)
+
+# ============================================================================
+# /route INPUT VALIDATION (HELM-25, 20260817) — SOFT-REJECT / LOG-ONLY rollout.
+# _handle_route validates the request body against the canonical client
+# contract (<ops-tree>/lib/helm_client.py, VERSION 1.0.0-helm29 — id regex
+# and role set are IDENTICAL, do not let them drift). Every violation is
+# logged to route.jsonl as event "route_validation_soft_violation" (or
+# "..._hard_reject") — the request is STILL SERVED while hard_reject is off.
+#
+# hard_reject: DEFAULT OFF. Flipping it makes violations return 400 to every
+# live consumer at once (example-dispatcher/the advisory agents, CRM, the memory service). Flip ONLY
+# after the soft rollout has shown what real traffic violates AND the operator has
+# approved. Change + /reload (no code deploy needed).
+#
+# Caps are GENEROUS on purpose — real prompts are large (131k-ctx lanes).
+# Validation targets malformed structure + injection-shaped ids (control
+# chars, oversized/of-wrong-type fields), never legitimate content.
+# ============================================================================
+route_validation:
+  enabled: true
+  hard_reject: false        # operator-gated. Do not flip without soft-rollout evidence + operator approval.
+  max_content_bytes: 4000000  # per content field AND messages-content total (~8x a full 131k-token prompt)
+  max_messages: 512
+
+# Lanes govern what's allowed.
+lanes:
+  private_local:
+    description: Sensitive content, never leaves the box
+    never_cloud: true
+    on_local_fail: queue
+  cost_sensitive:
+    description: Background/batch work; free-only cloud if fallback needed
+    never_paid_cloud: true
+    prefer_free_cloud: true
+  default:
+    description: Standard operations
+    prefer_local: true
+    allow_cloud_fallback: true
+    never_paid_cloud: true       # decision 2026-04-28: zero paid spend
+    prefer_free_cloud: true
+  priority:
+    description: Critical, latency-sensitive, high-value
+    prefer_fastest_available: true
+    allow_paid_cloud: false      # decision 2026-04-28: zero paid spend (was true)
+    never_paid_cloud: true
+    prefer_free_cloud: true
+
+# Layer 11 (USE_SPARK_LLMS_ONLY): Spark-only (local) mode. Env var overrides;
+# this flag lets SIGHUP /reload toggle it live. Truthy => block all external providers.
+# cloud-cascade 2026-07-18: DELIBERATELY LEFT true. Enabling the cascade requires
+# ALL of: spark_only: false here, CLOUD_MASTER=1 in helm.conf, per-app llm_access
+# in helm-apps.yaml, and (for actual dispatch) the v3 human-escape approval.
+# Flipping any ONE of them alone changes nothing — block-wins stack.
+spark_only: true    # HELM-320 public default: no external provider. (Spark live config: false since 20260802, cloud-free cascade for llm_access-granted apps only.)
+
+# GPU gate — when local inference should defer
+gpu_gate:
+  threshold_pct: 50
+  block_users: []
+  on_contention: fallback_to_cloud  # per lane rules
+
+# ============================================================
+# Abliterated-only lock (decision 2026-05-13)
+# ============================================================
+# the governance spec §14 hard-lock: the advisory agents / the governance spec callers must use ONLY
+# local abliterated/uncensored LLMs. No cloud-hosted model is authoritative.
+# Implementation: when calling_agent matches any substring listed below,
+# pick_tier_chain() STRIPS cloud_tier from the fallback chain regardless
+# of gpu_gate state. The call queues against the local tier (Ollama
+# keep_alive=-1 keeps both LOCAL_MID e4b and LOCAL_HEAVY Qwen3.6 warm,
+# so queuing is short).
+#
+# Background: a 20260513 multi-agent review run — the lead's
+# synthesis fell to CLOUD_PREMIUM (nemotron-3-super-120b-a12b:free, not
+# abliterated) after 10 sequential member calls tripped gpu_gate. This was
+# detected, retried on LOCAL_HEAVY, and the policy below now prevents
+# the same fallback structurally.
+abliterated_only:
+  reason: "the governance spec §14 + the advisory agents governance lock — no cloud fallback for these callers"
+  # Substrings checked against helm-proxy `agent_id`. Any match → cloud_tier dropped.
+  agent_substrings:
+    - "example-dispatcher:president"
+    - "example-dispatcher:vp-"     # every member call of the example team
+    - "example-team:"
+    - "example-ops:"
+    - "crm-example-dispatcher:"    # helm_route prepends "crm-" to context
+
+# Route logging — every decision auditable
+logging:
+  destination: postgres
+  db: example_crm
+  table: helm_calls
+  fields:
+    - ts
+    - task_id
+    - agent_id
+    - classification
+    - lane
+    - decision_local_or_cloud
+    - tier
+    - provider
+    - model
+    - tokens_in
+    - tokens_out
+    - latency_ms
+    - cost_usd
+    - status
+    - fallback_reason
+  retention_days: 90
+
+# Agent-specific overrides (sparse; most VPs use defaults per classification)
+# ============================================================
+# CHANNELS switch (HELM v2.29, 20261027, decision 20261027). One model, N parallel channels.
+# A channel = one Ollama process serving the model; HELM spreads the model's concurrent
+# requests across `base_urls` by least in-flight. Values 1 / 2 / 4 / 8; DEFAULT 1 for every
+# model not listed (= unchanged). Today ONLY the embeddings path honours it (/v1/embeddings,
+# /api/embed); chat tiers ignore it until HELM-283 (channels column on the full model list).
+# WHY processes: Ollama 0.32.15 loads every embedding model with numParallel=1 regardless of
+# OLLAMA_NUM_PARALLEL (server/sched.go load(): "Embedding models should always be loaded
+# with parallel=1"), so the embed pool's NUM_PARALLEL=4 gives an embedder ONE slot per process.
+# Rules: `base_urls` lists exactly `channels` loopback http URLs; channel 1 is the primary
+# embed pool (HELM_EMBED_BASE_URL); extra channels are ollama-pool@embed-chN instances
+# (deploy/ollama-pools/pool-embed-chN.env, MAX_LOADED_MODELS=1, pinned). A bad entry is
+# logged (channels_config_invalid) and the model runs on 1 channel. A down channel is
+# probed at /reload and every 30 s, never fed live traffic (channel_down / channel_up).
+# Rollback: delete the model's entry (or set channels: 1) + /reload; instances can stay up.
+channels:
+  default: 1
+  models:
+    # decision 20261027: the jobs app embedder (JSCT-203), the only channelled model today.
+    "hf.co/mradermacher/harrier-oss-v1-0.6b-GGUF:Q8_0":
+      channels: 4
+      # HELM-292 fix 2 (20261029): finite keep-alive sent by HELM on every Harrier call, so the
+      # four runners (~2.66 GiB each, ~10.6 GiB) leave memory when the jobs app is idle instead of being
+      # pinned for the life of the pool process (pool env OLLAMA_KEEP_ALIVE=-1 stays: it is the pool
+      # default, an explicit request keep_alive wins). 30m: the jobs app runs batches (04:45, 07:15 scrape
+      # -> embed within the hour) and a cold load measured 1.26-1.28 s per channel, so one reload per
+      # batch is cheap and the gap between batches (2.5 h+) releases the memory. qwen3-embedding stays
+      # pinned (helm-warm-pin keep_alive -1 through HELM every 60 s); nomic/mxbai untouched.
+      keep_alive: 30m
+      base_urls:
+        - http://127.0.0.1:11536   # ollama-pool@embed (channel 1 = today's path)
+        - http://127.0.0.1:11546   # ollama-pool@embed-ch2
+        - http://127.0.0.1:11547   # ollama-pool@embed-ch3
+        - http://127.0.0.1:11548   # ollama-pool@embed-ch4
+
+agent_overrides:
+  # HELM-242 (20261014): the crawler Reddit money-signal extraction (example-crawler twf/extract.py, agent_id
+  # example-extract, sends task_type "synthesis" at HELM:P6) -> LOCAL_EXTRACT (gemma-4-26B-A4B) instead of
+  # LOCAL_HEAVY. Config-only repoint; the client is unchanged. Every other synthesis caller stays on LOCAL_HEAVY.
+  # ---- TEMPORARY decision 20261027 grader test — remove after . The test sends task_type
+  # "classification", which is not a classification key, so classify() resolves it to "drafting"
+  # (helm-proxy-v2.py classify()); the override must therefore key on drafting. ----
+  # synthesis is also mapped so the test lands on the tier whether it sends the literal Ornith model
+  # name (-> drafting) or model: helm/large (semantic name -> synthesis, overrides task_type).
+  example-jobs-grader-test-a:
+    drafting:
+      local_tier: TEST_ORNITH35
+    synthesis:
+      local_tier: TEST_ORNITH35
+  example-jobs-grader-test-b:
+    drafting:
+      local_tier: TEST_ORNITH9
+    synthesis:
+      local_tier: TEST_ORNITH9
+  # ---- end TEMPORARY decision 20261027 grader test ----
+  # JSCT-214 (decision 20261027 20261028): the jobs app executive grader -> LOCAL_GRADER (Ornith-1.5-35B Q4_K_S).
+  # The client (example-jobs/exec_grade.py) sends model helm/large + task_type "classification" + P5 + never_cloud.
+  # helm/large resolves to classification `synthesis` (semantic name overrides task_type); a literal model name
+  # or a bare request resolves "classification" -> drafting (classify() fallback) -- both keys mapped so the
+  # grader lands on LOCAL_GRADER either way. Every other synthesis caller stays on LOCAL_HEAVY.
+  # Rollback: delete this entry (+ the LOCAL_GRADER tier), GET /reload.
+  example-jobs-exec-grade:
+    drafting:
+      local_tier: LOCAL_GRADER
+    synthesis:
+      local_tier: LOCAL_GRADER
+  # MAIL-18 / CCU-53 (decision 20261029): CRM email summaries -> LOCAL_EMAIL_SUMMARY (Nemotron 3.5 Bolt E4B, cold load).
+  # Rollback: delete this entry (+ the LOCAL_EMAIL_SUMMARY tier), GET /reload.
+  crm-example-summary:
+    summarization:
+      local_tier: LOCAL_EMAIL_SUMMARY
+  # ---- TEMPORARY MAIL-18 20261028 email summary bake-off overrides — remove after (--remove). ----
+  example-mail-test-nemotron:
+    summarization:
+      local_tier: TEST_EMAIL_NEMOTRON
+  example-mail-test-lfm25:
+    summarization:
+      local_tier: TEST_EMAIL_LFM25
+  # ---- end TEMPORARY MAIL-18 overrides ----
+  # ---- TEMPORARY MAIL-18b 20261028 second batch overrides — remove after (--remove). ----
+  example-mail-test-qwen38:
+    summarization:
+      local_tier: TEST_EMAIL_QWEN38
+  example-mail-test-gptoss:
+    summarization:
+      local_tier: TEST_EMAIL_GPTOSS
+  example-mail-test-glm47:
+    summarization:
+      local_tier: TEST_EMAIL_GLM47
+  example-mail-test-bolt:
+    summarization:
+      local_tier: TEST_EMAIL_BOLT
+  example-mail-test-mistral32:
+    summarization:
+      local_tier: TEST_EMAIL_MISTRAL32
+  # ---- end TEMPORARY MAIL-18b overrides ----
+  example-extract:
+    synthesis:
+      local_tier: LOCAL_EXTRACT
+  # the agent-override change (decision 20261028): the chat gateway (OpenClaw, user example-chat) names model "huihui-e2b-131k" on
+  # /v1/chat/completions. HELM-14 ignores literal model names on chat paths (helm-proxy-v2.py
+  # _handle_legacy: classify(task_type or "drafting") -> drafting -> LOCAL_MID -> huihui-e2b-16k @16384),
+  # so the lead agent offered 20 MCP tools, called 0 (runbook 20261024-chat-mcp-mail). Every the chat gateway
+  # provider's X-HELM-Agent is mapped here so a bare/literal request (-> drafting) lands on
+  # LOCAL_CODER_SMALL (huihui-e2b-131k, context_window 131072). Semantic names (helm/large -> synthesis,
+  # helm/small -> triage, helm/cloud) are untouched. Keys are exact-match (pick_tier_chain). Rollback:
+  # delete this block, GET /reload.
+  example-chat: &example_chat_131k
+    drafting:
+      local_tier: LOCAL_CODER_SMALL
+  example-chat-cron: *example_chat_131k
+  example-chat-admin: *example_chat_131k
+  # Team-scoped agents use a "<app>:<role>" id; list one override per role you run (three examples):
+  example-team-chat:lead: *example_chat_131k
+  example-team-chat:analyst: *example_chat_131k
+  example-team-chat:reviewer: *example_chat_131k
+  main:
+    # Executive-summary synthesis uses the heaviest model
+    synthesis:
+      local_tier: LOCAL_HEAVY
+#      cloud_tier: CLOUD_PREMIUM   # [CLOUD REMOVED 2026-06-22 operator — local-only]
+  # decision 2026-05-13 (the governance spec §14): the lead advisory agent must use LOCAL_HEAVY
+  # abliterated for ALL task_types it sees (advisory agents endpoint sends drafting
+  # by default; synthesis path forces LOCAL_HEAVY too). cloud_tier listed
+  # for legacy compatibility but is dropped by abliterated_only above.
+  # LOCKED POLICY (decision 2026-06-22, A/B/C-tested): every advisory agent uses BOTH LLMs —
+  # member agents on e2b (LOCAL_MID) + the lead on 35b (LOCAL_HEAVY below). The 35b lead costs
+  # ~50-65s more on the single synthesis call but gives the sharper, more decisive ruling.
+  # Do NOT downgrade the lead to e2b. (e2b lead ~= 75% quality.)
+  crm-example-dispatcher:president:
+    drafting:
+      local_tier: LOCAL_HEAVY
+#      cloud_tier: CLOUD_PREMIUM   # [CLOUD REMOVED 2026-06-22 operator — local-only]
+    synthesis:
+      local_tier: LOCAL_HEAVY
+#      cloud_tier: CLOUD_PREMIUM   # [CLOUD REMOVED 2026-06-22 operator — local-only]
+    summarization:
+      local_tier: LOCAL_HEAVY
+#      cloud_tier: CLOUD_PREMIUM   # [CLOUD REMOVED 2026-06-22 operator — local-only]
+    triage:
+      local_tier: LOCAL_HEAVY
+#      cloud_tier: CLOUD_PREMIUM   # [CLOUD REMOVED 2026-06-22 operator — local-only]
+  example-agent-risk:
+    # A review agent whose reasoning must be the strongest available
+    synthesis:
+      local_tier: LOCAL_HEAVY
+#      cloud_tier: CLOUD_PREMIUM   # [CLOUD REMOVED 2026-06-22 operator — local-only]
+  example-agent-tech:
+    # This agent's coding work defers to Claude Code first
+    coding:
+      prefer: claude_code
+  example-agent-brand:
+    # Branded content may include a personal voice; draft quality matters
+    drafting:
+      local_tier: LOCAL_MID
+#      cloud_tier: CLOUD_PREMIUM   # [CLOUD REMOVED 2026-06-22 operator — local-only]
+
+# Claude Code integration
+claude_code:
+  endpoint: file_poll   # A|B|C from Stage 3 design decision — default to file_poll
+  # Placeholder paths: set them to a directory the HELM service user can write. The
+  # proxy's built-in job_dir default is operator-specific (Phase B), so set this key.
+  job_dir: /opt/helm/data/claude-code-jobs/pending
+  result_dir: /opt/helm/data/claude-code-jobs/completed
+  timeout_sec: 1800
+  poll_interval_sec: 10
+
+# ============================================================
+# Residency policy (decision 2026-05-02)
+# ============================================================
+# Three-tier KEEP_ALIVE policy. Authoritative source for HELM tier choices:
+# this file. Do NOT embed tier decisions in code outside HELM.
+#
+# Implementation note — at the Ollama API level there is NO separate
+# "evictable" flag. Both Tier 1 and Tier 2 use keep_alive=-1 (which means
+# "never expire by idle timer"). The Tier-1 vs Tier-2 distinction is
+# realized purely through Ollama's LRU + OLLAMA_MAX_LOADED_MODELS:
+#
+#   - When MAX_LOADED=3 is breached by a 4th model request, Ollama evicts
+#     the least-recently-ACCESSED model (not least-recently-used by
+#     keep_alive). e4b and the embedder get constant traffic (helm-warm
+#     summarization+triage every 5m, the memory service embeddings continuously).
+#     35b is touched far less frequently → 35b is always the LRU → 35b is
+#     the one that auto-evicts when a 4th model arrives.
+#
+# helm-warm refreshes the keep_alive=-1 pin on all three every 5 min, so
+# a daemon restart or one-off keep_alive expiry doesn't drop them.
+#
+residency:
+  # Tier 1 — always warm. keep_alive=-1. Their constant access pattern
+  # makes them the most-recent-used in the LRU; they will not be evicted
+  # under normal load.
+  tier1_always_warm:
+    # 2026-06-06 operator: e4b RETIRED from routing; split into e2b (MID/LIGHT/TINY) + abliterated-e2b (UNFILT).
+    #  - name: huihui_ai/gemma-4-abliterated:e2b
+    #  role: LOCAL_MID + LIGHT + TINY + UNFILTERED_FAST + OCR_PRIMARY + helm-warm - 2026-06-13 operator abliterated-e2b does summary and images
+    #  num_ctx: 16384
+    #  vram_mib: 7200
+    # HELM-237 wave 4 (20261029): nomic-embed-text and mxbai-embed-large LEFT this tier.
+    # helm-warm-pin no longer re-pins them; they stay loaded on the embed pool only until the
+    # pool restarts or wave 5 removes them (`ollama rm`, operator go). Their remaining literal callers
+    # (example-memory-index-embed mxbai YKP-25, example-jobs-embed nomic JSCT-211) reload on demand until then.
+    - name: qwen3-embedding:0.6b-q8_0
+      role: 1024-dim embedder — the memory v2 service, the knowledge index canon/access, the crawler, the grader app, the bridge app, example-intake, the writer app, helm/embed
+      vram_mib: 2800
+    # the jobs app's harrier-oss-v1-0.6b (JSCT-203) runs on 4 channel pool units; since HELM-292 (20261029)
+    # HELM sends keep_alive 30m on every call (channels.models[...].keep_alive), so it is no longer pinned
+    # (channels: block above, MAX_LOADED_MODELS=1, KEEP_ALIVE=-1), not by helm-warm-pin.
+
+  # Tier 2 — warm-sticky, evictable. keep_alive=-1 (same API call as
+  # Tier 1) BUT this is the model the LRU will evict first when a Nth+1
+  # model arrives, because access frequency is much lower than Tier 1.
+  # Cold-load cost (~30-60s) is acceptable on the rare burst.
+  #
+  # 2026-05-02: LightOnOCR and minicpm-v explicitly NOT pinned here.
+  # the OCR app ingestion is not yet running (Phase B unbuilt) and the chart
+  # router (classify.py + force_chart caller) does not exist yet, so
+  # promoting them would consume slots for zero traffic. They ride on
+  # T3 default (120s keep_alive). When the OCR app production traffic begins
+  # and cold-load latency is measured to be painful, revisit.
+  tier2_warm_sticky:
+    # 2026-06-16 operator: NOTHING pinned here anymore. helm-warm is DISABLED, so these
+    # tiers are advisory only — real behavior is OLLAMA_KEEP_ALIVE=120s + LRU @ MAX_LOADED=5.
+    # 35b (LOCAL_HEAVY) + qwen3-vl (LOCAL_VISION) + laguna (LOCAL_CODER) are ALL on-demand:
+    # they load on their first request and unload 120s after idle (off until called again).
+
+  # Tier 3 — on-demand. Daemon-wide default applies. Any model loaded for
+  # any reason that is NOT in tier1 or tier2 inherits this idle timeout.
+  # 2026-05-02: keep_alive 180s -> 120s. Tighter idle timeout means slots
+  # auto-free quickly so MAX_LOADED=5 doesn't accumulate stragglers.
+  tier3_on_demand:
+    # 20261001: LOCAL_CODER is now qwen3-coder-next:q4_K_M (51.7 GB on disk, 80B-A3B MoE, hybrid
+    # linear/full attention, small KV). Same policy as laguna before it: tier3/load-on-demand, NOT pinned.
+    # The laguna paragraph below is kept as history:
+    # 2026-06-16 operator: laguna-xs.2:q8_0 (LOCAL_CODER + LOCAL_HEAVY, 37GB) is INTENTIONALLY
+    # tier3/load-on-demand — NOT pinned warm. Pays ~30-60s cold-load only when a heavy/
+    # coder request escalates to it. e2b stays the warm fast path. Do not promote laguna
+    # to tier1/tier2 unless heavy traffic is frequent enough to justify the 37GB pin.
+    keep_alive: 120s
+    notes: |
+      Set via OLLAMA_KEEP_ALIVE env var in
+      /etc/systemd/system/ollama.service.d/override.conf. Ollama only reads
+      that env at daemon startup, so changes require `systemctl restart
+      ollama` to take effect. The two settings (this YAML value and the env
+      var) MUST agree — this YAML is documentation; the env var is what
+      Ollama actually honors.
+
+  # Cap (set via OLLAMA_MAX_LOADED_MODELS in override.conf). Do NOT change
+  # without updating override.conf — both must agree.
+  # 2026-06-06: Steady warm = e2b + abliterated-e2b + nomic-embed + 35b (4 slots). 1 free for T3.
+  # Two free slots accept transient T3 loads (LightOnOCR for the OCR app OCR,
+  # minicpm-v for chart bursts, qwen2.5vl for vision tasks, etc.) without
+  # forcing eviction of warm models. Combined with 120s T3 timeout, idle
+  # T3 models drop quickly so the 5 slots stay fluid rather than pinned.
+  max_loaded_models: 5
+
+  # Footprint envelope:
+  #   Steady (4 warm): e2b+abliterated-e2b+nomic+35b ~45 GB / 128 GB
+  #   Peak  (5 loaded with LightOnOCR + minicpm-v cohabitating during
+  #          the OCR app chart-class burst): ~55 GB / 128 GB
+  # Headroom always >70 GB for OS/Docker/the memory service + transient bursts.
+
+# ============================================================
+# RESIDENT (NON-ROUTED) MODELS — added 2026-06-11 operator
+# These consume GPU/VRAM but HELM does NOT route to them. Listed here so this
+# file is the SINGLE registry of everything on the GPU (closes the "invisible
+# direct model" gap). Owners manage them directly; HELM must account for their
+# MAX_LOADED slots. NOT parsed for routing — documentation + slot accounting.
+# ============================================================
+resident_models:
+  # HELM-237 wave 4 (20261029): nomic-embed-text (0.3 GB) and mxbai-embed-large (0.7 GB) removed
+  # from this registry — no longer pinned. Still on disk and loaded on the embed pool for their last
+  # literal callers (example-memory-index-embed, example-jobs-embed) until wave 5 `ollama rm` (operator go).
+  qwen3-embedding:0.6b-q8_0:
+    provider: ollama
+    model: qwen3-embedding:0.6b-q8_0
+    role: embedder 1024-dim — the memory v2 service, the knowledge index, the crawler, the grader app, the bridge app, example-intake, the writer app; helm/embed
+    loaded_vram_gb: 2.8
+    residency: always_warm        # keep_alive=-1 via helm-warm-pin (through HELM) + embed pool KEEP_ALIVE=-1
+  harrier-oss-v1-0.6b:
+    provider: ollama
+    model: hf.co/mradermacher/harrier-oss-v1-0.6b-GGUF:Q8_0
+    role: embedder 1024-dim — the jobs app only (JSCT-203), 4 channels
+    loaded_vram_gb: 2.7
+    residency: on_demand          # HELM-292 20261029: keep_alive 30m via channels.models[...].keep_alive (was always_warm: pool KEEP_ALIVE=-1)
+
+# ============================================================================
+# STANDING REFERENCE MATRIX  —  added 2026-06-19 operator
+# ----------------------------------------------------------------------------
+# WHY THIS EXISTS: operator queries this data ~weekly (tier->model, size, warm vs
+# cold, cold-load time, what-uses-it, how-often-called). Keep it HERE, on hand,
+# CURRENT. Never make anyone re-load models or re-derive it from scratch again.
+# When anything changes (re-roster, model/quant swap, cap change, warm policy),
+# UPDATE THIS BLOCK in the SAME edit. Comments only — not parsed for routing.
+#
+# HOW TO REFRESH each column (so it cannot rot):
+#   size_gb     -> `ollama list`                              (disk size)
+#   warm?       -> `ollama ps` + is helm-warm enabled? (DISABLED since 2026-06-16)
+#   cold_load_s -> measured to first token (load_duration + 1-tok gen).
+#                  Re-measure ONLY when a model/quant changes — do NOT poll/reload.
+#   used_by     -> the classification lanes that map to that tier (see top of file)
+#   freq_called -> SELECT model_resolved,count(*) FROM <dbname>.helm_calls
+#                    GROUP BY 1 ORDER BY 2 DESC;   (7-day: created_at > now()-'7d')
+#                  *** 2026-06-19: helm_calls is EMPTY (0 rows) and /tmp/helm.log
+#                      is not being written -> NO live frequency yet. Wire HELM
+#                      route logging to populate this, then fill the column. ***
+#
+# MATRIX  (size = ollama list;  cold_load = MEASURED 2026-06-19 to first token):
+#
+#  TIER / ROLE              MODEL                              SIZE    WARM?      COLD-LOAD   USED BY (classification lanes)
+#  ------------------------ ---------------------------------- ------  ---------  ----------  -------------------------------------------
+#  LOCAL_TINY / LIGHT / MID  huihui_ai/gemma-4-abliterated:e2b 2.7 GB  WARM       n/a (warm)  triage, retrieval, drafting, email_draft,
+#   / UNFILT_FAST / OCR_PRIM   (ONE model serves all 6 small               (traffic)            dm_draft, personal_writing, summarization,
+#   / CODER_SMALL              local lanes — the warm fast path)                                ocr, build-rung-A (coding_light)
+#  LOCAL_HEAVY              huihui_ai/Qwen3.6-abliterated:35b  23 GB   cold        23.2 s     synthesis (general/review), lead advisory agent
+#  LOCAL_EXTRACT            hf.co/unsloth/gemma-4-26B-A4B-it-GGUF:Q8_0  28 GB  cold  (measure)  extraction (helm/extract) + example-extract synthesis override  [HELM-242 20261014; bake-off median 8.8 s/thread]
+#  LOCAL_CODER             qwen3-coder-next:q4_K_M            52 GB   cold       (measure)   coding / build-rung-B (escalate on test-fail)  [20261001; was laguna-xs.2:q8_0 37 GB 116.4 s]
+#  LOCAL_VISION            qwen3-vl:4b                        3.3 GB  cold        21.1 s     vision  (8b = dense-table fallback)
+#  LOCAL_OCR_CHARTS        Maternion/LightOnOCR-2:1b          1.5 GB  cold        14.9 s     ocr_charts (the OCR app chart-class scenes)
+#  CLOUD_MINIMAX           MiniMax-M3 (api.minimax.cn)        cloud   n/a         n/a        HELM-201 lane only (helm/cloud, live_route); CLOUD_FREE/CLOUD_PREMIUM/CLOUD_CDP deleted HELM-226/95 20261101
+#  embed (helm/embed)      qwen3-embedding:0.6b-q8_0          2.8 GB  WARM       n/a (warm)  the memory v2 service, the knowledge index, the crawler, the grader app, the bridge app, example-intake, the writer app (1024-dim) [HELM-237 20261029]
+#  embed (NOT routed)      harrier-oss-v1-0.6b Q8_0           2.7 GB  30m idle   ~1.3 s      the jobs app only, 4 channels (1024-dim) [JSCT-203; HELM-292 keep_alive 30m]
+#  embed (leaving)         nomic-embed-text / mxbai-embed-large      (not pinned since 20261029; example-memory-index-embed, example-jobs-embed literal callers; wave 5 removes)
+#
+# WARM REALITY (updated 20261029, HELM-237): helm-warm-pin.timer re-pins qwen3-embedding
+#   at keep_alive=-1 every 60s THROUGH HELM (embed pool :11536). e2b stays warm via traffic.
+#   Others on-demand = OLLAMA_KEEP_ALIVE=120s + LRU at OLLAMA_MAX_LOADED_MODELS=5;
+#   every "cold" row pays its cold-load above on first call, then lives 120s idle before eviction.
+#   (History: 2026-06-21 to 20261029 the pin covered nomic + mxbai; 20261013 to 20261029 all three.)
+# ALL providers = ollama except the two CLOUD_* rows (openrouter).
+# ============================================================================
+
+# ============================================================
+# [SUPERSEDED 2026-06-23 by HELM-WR/MMWR Fold v1.1 — the operator] The rule "the memory service stays
+# DIRECT, NOT managed by HELM" is RESCINDED. the memory service is being FOLDED INTO HELM.
+# Current (pre-cutover) state: the memory service STILL calls Ollama via ollama-frontlimit
+# (:11435 -> :11434), not yet through HELM. The fold: Phase 2 adds a HELM bridge
+# listener reachable from the docker bridge; Phase 3 repoints the memory service base_url ->
+# http://<helm-bridge>:18790/v1 requesting the huihui-e2b-16k alias by name; Phase 4
+# archives the :11435 frontlimit. The old "WHY it can't" (HELM loopback-only,
+# unreachable from docker) is EXACTLY what Phase 2 fixes. HELM already speaks
+# /v1/chat/completions + /v1/embeddings. Runbook 20260622-helm-mmwr-fold.
+# ============================================================
+
+# ---- 3) top level --------------------------------------------------------------
+# HELM-201: cloud providers for the MiniMax lane. `minimax` is the SHARED provider
+# (the operator's key). A per-caller `own:<p>` / `own-then-shared:<p>` census policy resolves
+# `cloud_providers.<p>` here (same shape, its own key_env, e.g. MINIMAX_KEY_TENANT).
+cloud_providers:
+  minimax:
+    base_url: "https://api.minimax.cn/v1"
+    key_env: MINIMAX_CN_API_KEY     # value lives in <secrets-dir>/helm-minimax.env (systemd drop-in), never here
+    model: MiniMax-M3
+    region: CN
+    search_url: "https://api.minimax.cn/v1/coding_plan/search"   # POST {"q": ...}; organic[] (title, link, snippet, date). Verified 20261006.
+    timeout_s: 180
+    search_timeout_s: 15
+    search_results: 5               # top-N organic results injected as a system block
+    min_completion_tokens: 4096     # M3 emits a <think> block first; max_tokens is never below this (discovery: 5 tokens -> think only)
+    max_inflight: 4                 # _CLOUD_WR cap (HELM-owned, priority-ordered; the thermal cap never touches it)
+    reasoning_split: false          # UNVERIFIED upstream param (design assumed it). Off: the <think> regex strip is the verified path. Flip + /reload to try.
+    disclaimer: "Answered by MiniMax M3 via minimax.cn (China API): answers follow China's rules; some political questions get no answer; may be China-centric."
+
+# HELM-207 search: POST /v1/search (M3 web search with outbound confirmation). Hot via /reload.
+# Flag default OFF: with enabled=false the endpoint answers 403 flag_off and makes zero provider calls.
+# mode: off | guard_only (B0+B1+B2 verdict only; no provider call) | canary | open.
+# HELM-343 (3.4): B1 (guard.model_a) + B2 (guard.model_b) run in-process through /route as agent
+# helm-search-guard at max(caller priority, priority_cap) with a timeout_s deadline. Any guard that cannot
+# run => 403 guard_unavailable (fail closed; expected in TESTING isolation). model_a == model_b => search forced off. Upstream 429 -> 429 search_rate_limited (+retry_after_s); HELM never retries or sleeps.
+# No HELM-side per-caller quota (decision 20261101 "No cap").
+# A provider is one file in lib/helm_search/providers/ + one row here. serper/tavily are STUBS (no
+# network code; Serper stays OFF until the operator enables it). searxng = cross-check seam (later).
+search:
+  enabled: false
+  mode: "off"
+  canary_agents: ["example-graph", "helm-search-canary", "claude-code"]   # HELM-322: the IP graph is the first consumer
+  default_provider: minimax
+  n_default: 8                    # HELM-322: more than 5 results
+  n_max: 10
+  deadline_s: 40
+  respect_sovereignty_block: false   # operator Q1 20261101: the advisory agents/CRM/abliterated callers may search; the memory floor stays closed
+  providers:
+    minimax: {enabled: true,  role: primary,    from: cloud_providers.minimax, extra_fields: {}}   # key_env/search_url/timeouts reused, not copied; extra_fields = static upstream body fields (HELM-322 D7 canary experiment; q never overridable)
+    searxng: {enabled: true,  role: crosscheck, url: "http://127.0.0.1:18888/search", timeout_s: 6}   # not built yet: reported as skipped
+    serper:  {enabled: false, role: disabled,   stub: true}
+    tavily:  {enabled: false, role: disabled,   stub: true}
+  guard:
+    # HELM-343 FILE-H (3.4.2): model_a / model_b MUST be helm/* semantic names. /route ignores literal model names
+    # by contract (HELM-14), so a literal name would silently run on the drafting tier; reload refuses it loudly
+    # (config error + search forced off + search_guards_not_built guard_model_not_semantic).
+    model_a: helm/small           # B1 guard (HELM-343)
+    model_b: helm/large           # B2 adversary - MUST differ from model_a, else search is forced off at reload
+    priority_cap: 3
+    timeout_s: 4                  # per guard call, handed to HELM as an explicit deadline (1..120)
+    verdict_cache_ttl_s: 3600     # s5.4 LRU verdict cache (bypassed in guard_only); availability refusals never cached
+    verdict_cache_max: 2048
+    max_query_chars: 300
+    max_query_words: 32
+    tenant_tokens: ["example-host", "example-tailnet", "10.0.0."]   # B0 tenant_token: set to YOUR host name, tailnet and address prefixes (lower-case fragments)
+    denylist_file: /srv/helm/config/helm-search-denylist.sha256   # HELM-343 FILE-3: CRM-lane hash export, 0640 group <service-group> (<service-user> reads it); absent/unreadable => rule skipped, logged search_denylist_missing on every reload + counted
+  verify:
+    crosscheck: searxng
+    judge_model: helm/small
+    judge_timeout_s: 5
+    title_jaccard_min: 0.5
+  refused_audit:
+    plaintext_file: /var/log/helm/search-refused.jsonl   # operator Q2: refused queries only, 0600, 14 days, never leaves the box. null / "" = audit OFF (HELM-343 FILE-4). guard_unavailable is never audited
+    retention_days: 14
+
+# HELM-201: live-information auto lane. Per request opt-in: body `live_route: "auto"`.
+# Matched case-insensitively against the LAST role=user message only (never the system
+# prompt or history); a user message longer than max_user_chars is never treated as a
+# live question. Every opted-in request logs live_route_detect {matched, rule, user_chars}.
+live_routing:
+  enabled: true
+  max_user_chars: 2000
+  patterns:
+    - '\bweather\b'
+    - '\bforecast\b'
+    - '\bright now\b'
+    - "\\btoday'?s\\b"
+    - '\b(latest|breaking) news\b'
+    - '\bnews (today|this week)\b'
+    - '\bheadlines?\b'
+    - '\b(stock|share) price\b'
+    - '\bexchange rate\b'
+    - '\b(who won|final score|live score)\b'
+    - '\bflight status\b'
+    - '\b(search|look up|google) (the web|online|it)\b'
+    - '\bwhat time is it in\b'

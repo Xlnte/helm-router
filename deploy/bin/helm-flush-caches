@@ -1,0 +1,23 @@
+#!/bin/sh
+# HELM-282 (20261027; the operator "Helm282 okay to cache flush"): the SECOND privileged write
+# HELM may ask for, next to helm-compact-memory (HELM-266).
+# Frees the page cache, then asks the kernel to compact. Why both, in this order: on GB10
+# unified memory the NVIDIA driver needs physically contiguous RAM (order >= 8 blocks, 1 MiB)
+# for every CUDA context; compaction alone cannot build those when MemFree is all fragments
+# (HELM-280 20261027: 31 compactions, every one left 0 blocks; `sync; drop_caches; compact`
+# took order-8 from 0 to 225 in 22 s and the 35B loaded).
+# drop_caches=1 = page cache only. NOT 3: dentries/inodes are what Postgres and the knowledge index re-stat
+# on every query, the pages the driver needs are file pages, and 1 freed 39 GB on 20261027.
+# Non-destructive: the page cache is rebuilt on demand (Ollama loads weights with
+# --load-mode dio, so model files are not in it); `sync` first so no dirty page is lost.
+# Cost: the Postgres/the knowledge index file cache is evicted (measured in the HELM-282 runbook); HELM
+# runs this at most once per HELM_CONTIG_FLUSH_MIN_INTERVAL_S (600 s) and only after a
+# compaction left order>=8 below HELM_CONTIG_FLUSH_MIN_BLOCKS8.
+# Install: root:root 0755 at /usr/local/sbin/helm-flush-caches, granted to the service user by
+# /etc/sudoers.d/helm-flush (NOPASSWD, this path only, no arguments).
+# Takes no arguments on purpose: nothing to parameterise, so nothing to abuse.
+set -eu
+[ "$#" -eq 0 ] || { echo "helm-flush-caches: takes no arguments" >&2; exit 64; }
+sync
+echo 1 > /proc/sys/vm/drop_caches
+echo 1 > /proc/sys/vm/compact_memory

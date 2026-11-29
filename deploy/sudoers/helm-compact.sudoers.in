@@ -1,0 +1,5 @@
+# HELM-266 (20261021): helm-proxy (the service user, @USER@) may trigger kernel memory compaction
+# through exactly one root-owned, argument-less script. Nothing else.
+# Install: deploy/install.sh renders this to /etc/sudoers.d/helm-compact (0440)
+# Validate BEFORE relying on it: sudo visudo -cf /etc/sudoers.d/helm-compact
+@USER@ ALL=(root) NOPASSWD: @SBIN_DIR@/helm-compact-memory ""

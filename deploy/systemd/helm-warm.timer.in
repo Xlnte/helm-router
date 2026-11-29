@@ -1,0 +1,11 @@
+[Unit]
+Description=Fire HELM warm-probe every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=90s
+AccuracySec=30s
+Unit=helm-warm.service
+
+[Install]
+WantedBy=timers.target

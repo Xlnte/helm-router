@@ -1,0 +1,273 @@
+# EXAMPLE / TEMPLATE (HELM-263, v3.2). The real file is generated, untracked and gitignored:
+#   /srv/helm/config/helm-apps.yaml  <- census-helm-apps-sync.service (sync_census_to_helm_apps.py)
+# This copy is a snapshot for shape/reference only; nothing reads it at runtime.
+# AUTO-SYNCED FROM the census table — do not hand-edit
+# generated 2026-08-02T17:13:08 by sync_census_to_helm_apps.py — 53 apps
+apps:
+  BIDAS49SZLEG:
+    name: example-bi
+    search_access:
+    - free
+    llm_access: []
+  BIFRW7FPJ6SX:
+    name: example-bridge
+    search_access:
+    - free
+    llm_access: []
+  BRAGTWN7UZES:
+    name: example-writer
+    search_access:
+    - free
+    llm_access: []
+  CADDHRUMPCNG:
+    name: caddy
+    search_access:
+    - free
+    llm_access: []
+  DECKWNBTWNHA:
+    name: deck
+    search_access:
+    - free
+    llm_access: []
+  FORG8L77LCUB:
+    name: example-platform-pans
+    search_access:
+    - free
+    llm_access: []
+  FORGD8UDK73J:
+    name: example_platform_executor
+    search_access:
+    - free
+    llm_access: []
+  FORGGDTNDKXE:
+    name: example-platform-team-cmd
+    search_access:
+    - free
+    llm_access: []
+  FORGHJ384CMB:
+    name: example_platform_core
+    search_access:
+    - free
+    llm_access: []
+  FORGKTXSC6UT:
+    name: example_platform_mcp
+    search_access:
+    - free
+    llm_access: []
+  FORGPK3M3T29:
+    name: example_platform_specs
+    search_access:
+    - free
+    llm_access: []
+  HAVNGDYF39GK:
+    name: example-disk
+    search_access:
+    - free
+    llm_access: []
+  HEIMDQQ9JNZB:
+    name: example-crawler-data
+    search_access:
+    - free
+    llm_access: []
+  HEIMDWUTPPAG:
+    name: example-crawler
+    search_access:
+    - free
+    llm_access: []
+  HEIMXR72X5X2:
+    name: example-crawler-crawl
+    search_access:
+    - free
+    llm_access: []
+  HELMJPVD95GX:
+    name: helm
+    search_access:
+    - free
+    llm_access: []
+  HELMWHPA59TY:
+    name: helm_bench
+    search_access:
+    - free
+    llm_access: []
+  HVACDPRC4BE2:
+    name: example-url-ingest
+    search_access:
+    - free
+    llm_access: []
+  EXUI0001PF:
+    name: example-ui
+    search_access: []
+    llm_access: []
+  JOBS9RKFXPYS:
+    name: example-jobs
+    search_access:
+    - free
+    llm_access: []
+  example-grader-vault:
+    name: example-grader-vault
+    search_access: []
+    llm_access: []
+  KVASWEBUI001Y:
+    name: example-grader-webui
+    search_access: []
+    llm_access: []
+  KVASZB8LLZ2Y:
+    name: example-grader
+    search_access: []
+    llm_access: []
+  KVQLPJNBKDGH:
+    name: example-grader-quality
+    search_access:
+    - free
+    llm_access:
+    - FORGE
+  LINN5E5N2YC8:
+    name: example-outreach-agent
+    search_access:
+    - free
+    llm_access: []
+  MAIUGDYF3XQ2:
+    name: example-app-results
+    search_access:
+    - free
+    llm_access: []
+  MAIUU4GCPACB:
+    name: example-app
+    search_access:
+    - free
+    - cdp
+    - paid
+    llm_access: []
+  MEMC2TERK3MJ:
+    name: example-memory-chain
+    search_access:
+    - free
+    llm_access: []
+  MEMM46XWT8UD:
+    name: example-memory
+    search_access:
+    - free
+    llm_access: []
+  MIMIP2HZG3YH:
+    name: example-memory-augment
+    search_access:
+    - free
+    llm_access: []
+  MUNIMVXENAA2:
+    name: example-memory-search
+    search_access:
+    - free
+    llm_access: []
+  OLLAV4HV5DCD:
+    name: ollama
+    search_access:
+    - free
+    llm_access: []
+  OPENHGR49HTZ:
+    name: openclaw
+    search_access:
+    - free
+    llm_access: []
+  OUTBJMRQ2T8P:
+    name: example-gate-mcp
+    search_access:
+    - free
+    llm_access: []
+  PAPEZU2EYZND:
+    name: paperclip
+    search_access:
+    - free
+    llm_access: []
+  PLANQYHUN7X2:
+    name: example-tracker
+    search_access:
+    - free
+    llm_access: []
+  PRESXY2JXCN9:
+    name: example-items
+    search_access:
+    - free
+    llm_access: []
+  PROMKK3MB273:
+    name: example-dashboard
+    search_access:
+    - free
+    llm_access: []
+  SAMBVJXE4WN9:
+    name: example-transfer
+    search_access:
+    - free
+    llm_access: []
+  TECHBTFHN8AC:
+    name: example-crawler-legacy-stage-a
+    search_access:
+    - free
+    llm_access: []
+  TECHH3BQHK7F:
+    name: example-crawler-legacy
+    search_access:
+    - free
+    llm_access: []
+  the intake appU295KUV6:
+    name: example-intake-research-v2
+    search_access:
+    - free
+    llm_access: []
+  THOTX792EZZ2:
+    name: example-memory-index-access
+    search_access:
+    - free
+    llm_access: []
+  ULTRM3FQSADM:
+    name: example-analytics
+    search_access:
+    - free
+    llm_access: []
+  ULTRW5Z8J2NW:
+    name: example_crm
+    search_access:
+    - free
+    llm_access: []
+  EXHR7L4XKUKK:
+    name: example-hr
+    search_access:
+    - free
+    llm_access: []
+  VPDI3UUJ59HW:
+    name: example_dispatcher
+    search_access:
+    - free
+    llm_access: []
+  VPRIAJXM8SG2:
+    name: vp_risk
+    search_access:
+    - free
+    llm_access: []
+  WHISP5B02B48B:
+    name: example-stt-svc
+    search_access: []
+    llm_access: []
+  YTIN7TPYEVB6:
+    name: example-video-ingestion
+    search_access:
+    - free
+    llm_access: []
+  EXVD7CH6YNHG:
+    name: example-video-mcp
+    search_access:
+    - free
+    llm_access: []
+  YTPIRU8QT46T:
+    name: example_video_pipeline
+    search_access:
+    - free
+    llm_access: []
+  YTTR3H2TQBL6:
+    name: example-video-tracker
+    search_access:
+    - free
+    llm_access: []
+default:
+  llm_access: []
+  search_access:
+  - free

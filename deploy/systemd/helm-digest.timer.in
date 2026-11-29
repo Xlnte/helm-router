@@ -1,0 +1,11 @@
+[Unit]
+Description=Fire HELM nightly digest at 22:00 America/New_York
+
+[Timer]
+OnCalendar=*-*-* 22:00:00 America/New_York
+AccuracySec=1min
+Persistent=true
+Unit=helm-digest.service
+
+[Install]
+WantedBy=timers.target

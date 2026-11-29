@@ -1,0 +1,17 @@
+[Unit]
+Description=HELM tier warm-probe — keeps high-traffic models resident
+After=network-online.target helm-proxy.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@PREFIX@/scripts/helm-warm.sh
+User=@USER@
+Environment=HELM_CONFIG_DIR=@CONFIG_DIR@
+Environment=HELM_HOME=@PREFIX@
+Environment=PYTHON=@PYTHON@
+Nice=10
+TimeoutStartSec=60s
+
+[Install]
+WantedBy=multi-user.target

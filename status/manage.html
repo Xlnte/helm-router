@@ -1,0 +1,1131 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HELM — management (by priority)</title>
+<meta name="color-scheme" content="dark light">
+<script>
+/* Theme flash-guard — runs before first paint */
+(function () {
+  try {
+    var saved = localStorage.getItem("helm-theme");
+    if (saved === "light" || saved === "dark") {
+      document.documentElement.setAttribute("data-theme", saved);
+    }
+  } catch (_) {}
+})();
+</script>
+<style>
+/* HELM keeps its own established dark palette (the platform UI standard governs structure, not hex values).
+   Light-palette values are Step 2 (typography-tokens) work — the data-theme plumbing is live now. */
+:root, :root[data-theme="dark"]{--bg:#0d1117;--card:#161b22;--bd:#30363d;--tx:#c9d1d9;--mut:#8b949e;--grn:#3fb950;--org:#d29922;--red:#f85149;--blu:#58a6ff;--pur:#bc8cff;--idle:#21262d;--cross:#ffcc66;--navlink:#9fc5e8}
+/* :root[data-theme="light"]{ ...Step 2 fills the light palette here... } */
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 Arial,-apple-system,Segoe UI,sans-serif;padding:0 0 18px}
+main{padding:14px 18px 0}
+h1{font-size:18px;margin:0 0 2px;display:inline-block}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 10px}
+.topbar{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px}
+.sub{color:var(--mut);font-size:12px;margin-bottom:14px}
+a:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--blu);outline-offset:2px}
+
+/* NULL-priority monitor pill — top centre of the header bar (owner request 20260725).
+   Exists because a missing priority gate on _handle_embeddings went unnoticed for
+   months purely because nothing displayed it. Fed by null_events.json (helm-null-events.timer, 60s). */
+.null-pill{display:inline-flex;
+  align-items:center;gap:8px;padding:4px 12px;border-radius:999px;font-size:12.5px;
+  font-weight:700;letter-spacing:.02em;text-decoration:none;white-space:nowrap;
+  border:1px solid transparent;cursor:pointer;transition:opacity .15s}
+.null-pill:hover{opacity:.85}
+.null-pill .np-dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.null-pill.ok  {background:rgba(63,185,80,.13);color:var(--grn,#3fb950);border-color:rgba(63,185,80,.35)}
+.null-pill.warn{background:rgba(210,153,34,.14);color:var(--org,#d29922);border-color:rgba(210,153,34,.38)}
+.null-pill.crit{background:rgba(248,81,73,.16);color:var(--red,#f85149);border-color:rgba(248,81,73,.45)}
+.null-pill.idle,.null-pill.unknown{background:rgba(139,148,158,.14);color:var(--mut,#8b949e);border-color:var(--bd,#30363d)}
+.null-pill.crit .np-dot{animation:np-pulse 1.4s ease-in-out infinite}
+/* HELM top-nav live badges (temp/GPU/CPU/RAM) — decision 20260926. Sit right after the
+   appNav links (Live Status / By Priority) via slots.headerTools, same mechanism
+   the NULL-EVENTS pill already used, adopted as one wrapper node (#hdrTools) so
+   both stay together in one wrapper node. */
+.hdr-tools{display:inline-flex;align-items:center;gap:6px}
+.stat-badge{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;
+  font-size:12px;font-weight:700;letter-spacing:.02em;white-space:nowrap;border:1px solid var(--bd);
+  background:var(--idle);color:var(--tx)}
+.stat-badge.mut{color:var(--mut)}
+.tbadge.GREEN{background:rgba(63,185,80,.15);color:var(--grn,#3fb950);border-color:rgba(63,185,80,.4)}
+.tbadge.YELLOW{background:rgba(234,179,8,.16);color:#eab308;border-color:rgba(234,179,8,.4)}
+.tbadge.ORANGE{background:rgba(210,153,34,.16);color:var(--org,#d29922);border-color:rgba(210,153,34,.4)}
+.tbadge.RED{background:rgba(248,81,73,.16);color:var(--red,#f85149);border-color:rgba(248,81,73,.45)}
+.tbadge.UNKNOWN{background:rgba(139,148,158,.14);color:var(--mut,#8b949e);border-color:var(--bd,#30363d)}
+.req.done{opacity:.55;border-left:2px solid var(--grn,#3fb950)}
+.sec-label.done-label{color:var(--grn,#3fb950)}
+.pbadge.ungated{background:rgba(248,81,73,.16);color:var(--red,#f85149);border:1px solid rgba(248,81,73,.4)}
+@keyframes np-pulse{0%,100%{opacity:1}50%{opacity:.25}}
+@media(max-width:760px){.null-pill{position:static;transform:none;margin-left:auto}}
+
+/* header / pressure strip */
+.hdr{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+.hstat{display:flex;flex-direction:column;gap:2px}
+.hstat .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.hstat .v{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;padding:3px 12px;border-radius:20px;font-weight:700;font-size:15px;width:fit-content}
+.GREEN{background:rgba(63,185,80,.18);color:var(--grn)}
+.ORANGE{background:rgba(210,153,34,.18);color:var(--org)}
+.RED{background:rgba(248,81,73,.18);color:var(--red)}
+.UNKNOWN{background:rgba(139,148,158,.18);color:var(--mut)}
+
+/* HELM-114 isolation status (decision 20260908) — TRAFFIC=normal(green), BENCHMARKING=code TESTING
+   (orange, a benchmark owns the GPU), OFF=forwarding stopped (red, the loudest state on purpose),
+   UNKNOWN=the /isolation read failed — always the failure colour, NEVER defaults to TRAFFIC on
+   the client. The server itself fails safe to TRAFFIC (HELM-ISOLATION.md §"THE FAIL-SAFE
+   INVERSION"); this client must never paper over a fetch failure by assuming that same safety. */
+.iso-card{margin-bottom:14px}
+.iso-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px}
+.ISO-TRAFFIC{background:rgba(63,185,80,.18);color:var(--grn)}
+.ISO-TESTING{background:rgba(210,153,34,.18);color:var(--org)}
+.ISO-OFF{background:rgba(248,81,73,.18);color:var(--red)}
+.ISO-UNKNOWN{background:rgba(248,81,73,.18);color:var(--red)}
+.iso-meta{display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;color:var(--mut)}
+.iso-meta b{color:var(--tx);font-weight:600;font-variant-numeric:tabular-nums}
+.iso-defs{margin-top:12px}
+.iso-defs table{font-size:12px}
+.iso-defs td,.iso-defs th{vertical-align:top}
+.iso-defs td:first-child{white-space:nowrap;font-weight:700}
+
+/* banners */
+.banner{border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;font-weight:600;display:none}
+.banner.show{display:block}
+.banner.err{background:rgba(248,81,73,.14);color:var(--red);border:1px solid rgba(248,81,73,.35)}
+.banner.pending{background:rgba(210,153,34,.12);color:var(--org);border:1px solid rgba(210,153,34,.3)}
+.banner.stale{background:rgba(139,148,158,.14);color:var(--mut);border:1px solid var(--bd)}
+
+/* window controls row */
+.winbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;font-size:12px;color:var(--mut)}
+.winbar select,.win-sel{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:2px 6px;font-size:12px}
+.winbar button{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer}
+.winbar button:hover{border-color:var(--blu)}
+.win-note{color:var(--org);display:none}
+.win-note.show{display:inline}
+
+/* priority lanes — v2.7 keeps the 4x2 layout but replaces the former NULL lane
+   (top-left) with a live 240-second thermal/GPU chart. NULL EVENTS stays in the
+   global header pill; only the duplicated lane card is removed. */
+.lanes{display:grid;grid-template-columns:repeat(4,minmax(168px,1fr));gap:10px;margin-bottom:18px}
+@media (max-width:900px){.lanes{grid-template-columns:repeat(2,minmax(168px,1fr))}}
+.lane.ungated{border-top:3px solid var(--red,#f85149)}
+.lane-tag.ungated{background:rgba(248,81,73,.16);color:var(--red,#f85149)}
+.lane.ungated.clean{border-top-color:var(--grn,#3fb950)}
+.lane.ungated.clean .lane-tag.ungated{background:rgba(63,185,80,.13);color:var(--grn,#3fb950)}
+.lane{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;min-height:220px;display:flex;flex-direction:column}
+.thermal-lane{border-top:3px solid var(--grn);opacity:1!important;min-height:220px}
+.thermal-lane.hot{border-top-color:var(--org)}
+.thermal-lane.red{border-top-color:var(--red)}
+.thermal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.thermal-title{font-size:13px;font-weight:800;letter-spacing:.04em}
+.thermal-window{font-size:9px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:2px 6px;border:1px solid var(--bd);border-radius:4px}
+.thermal-current{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:2px 0 5px}
+.thermal-current .tc{min-width:0}
+.thermal-current .tk{display:block;color:var(--mut);font-size:8px;text-transform:uppercase;letter-spacing:.05em}
+.thermal-current .tv{display:block;font-weight:800;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.thermal-chart-wrap{position:relative;flex:1;min-height:132px;margin-top:2px}
+#thermalChart{display:block;width:100%;height:100%}
+.thermal-legend{display:flex;gap:10px;align-items:center;color:var(--mut);font-size:9px;margin-top:4px;white-space:nowrap}
+.thermal-legend .sw{display:inline-block;width:13px;height:2px;margin-right:3px;vertical-align:middle;background:var(--org)}
+.thermal-legend .sw.gpu{background:var(--blu)}
+.thermal-note{margin-left:auto;overflow:hidden;text-overflow:ellipsis}
+.lane.cloud{border-top:3px solid var(--pur)}
+.lane.local{border-top:3px solid var(--blu)}
+.lane.idle{opacity:.55}
+.lane-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px}
+.lane-id{font-size:16px;font-weight:800}
+.lane-tag{font-size:9px;text-transform:uppercase;letter-spacing:.05em;padding:2px 6px;border-radius:4px}
+.lane-tag.cloud{background:rgba(188,140,255,.15);color:var(--pur)}
+.lane-tag.local{background:rgba(88,166,255,.15);color:var(--blu)}
+.lane-count-row{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:12px}
+.lane-count{font-weight:800;font-variant-numeric:tabular-nums;color:var(--tx)}
+.lane-count .u{font-weight:400;color:var(--mut)}
+.cnt-stale{color:var(--org);font-size:10.5px;display:none}
+.cnt-stale.show{display:inline}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--idle);display:inline-block;margin-right:5px}
+.dot.active{background:var(--grn);box-shadow:0 0 6px var(--grn);animation:pulse 1.4s infinite}
+@keyframes pulse{0%{opacity:1}50%{opacity:.4}100%{opacity:1}}
+@media (prefers-reduced-motion: reduce){.dot.active{animation:none}.spin{animation:none}}
+.lane-stats{display:flex;gap:10px;font-size:11px;color:var(--mut);margin-bottom:8px;flex-wrap:wrap}
+.lane-stats b{color:var(--tx);font-variant-numeric:tabular-nums}
+.sec-label{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;margin:6px 0 3px}
+.req{background:rgba(255,255,255,.03);border-radius:6px;padding:5px 7px;margin-bottom:4px;font-size:11.5px}
+.req .a1{font-weight:700}
+.req .a2{color:var(--mut)}
+.req .unid{font-weight:600;font-style:italic;color:var(--mut)}
+.req.wait{background:rgba(210,153,34,.08)}
+.idle-msg{color:var(--mut);font-size:11.5px;font-style:italic;margin-top:8px}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.chip{background:var(--idle);border-radius:10px;padding:1px 7px;font-size:10px;color:var(--mut)}
+.status-mix{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.status-mix .chip.ok{color:var(--grn)}
+.status-mix .chip.err{color:var(--red)}
+.status-mix .chip.timeout{color:var(--org)}
+.lane-body{flex:1;overflow-y:auto;max-height:340px}
+.lane-pager{display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--mut);margin-top:6px;min-height:16px}
+.lane-pager button{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:4px;padding:0 7px;font-size:12px;cursor:pointer;line-height:1.5}
+.lane-pager button:disabled{opacity:.35;cursor:default}
+
+/* recent activity */
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
+.ra-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-bottom:8px}
+.ra-controls select{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:2px 6px;font-size:12px}
+.ra-controls button{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer}
+.ra-controls button:disabled{opacity:.35;cursor:default}
+.ra-controls button:hover:not(:disabled){border-color:var(--blu)}
+.ra-status{font-size:12px;min-height:18px;margin-bottom:6px}
+.ra-status .pend{color:var(--org)}
+.ra-status .err{color:var(--red);font-weight:700}
+.ra-status .okmut{color:var(--mut)}
+.spin{display:inline-block;width:11px;height:11px;border:2px solid var(--mut);border-top-color:transparent;border-radius:50%;animation:rot .8s linear infinite;vertical-align:-1px}
+@keyframes rot{to{transform:rotate(360deg)}}
+.ra-wrap{overflow:auto;max-height:520px;border:1px solid var(--bd);border-radius:8px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{text-align:left;color:var(--mut);font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.04em;padding:6px 8px;border-bottom:1px solid var(--bd);position:sticky;top:0;background:var(--card);z-index:1}
+th.sortable{cursor:pointer;user-select:none}
+th.sortable:hover{color:var(--tx)}
+th .arrow{color:var(--blu)}
+td{padding:4px 8px;border-bottom:1px solid rgba(255,255,255,.04);font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+tbody.loading{opacity:.45}
+.pbadge{display:inline-block;padding:1px 7px;border-radius:4px;font-weight:700;font-size:10px}
+.pbadge.cloud{background:rgba(188,140,255,.18);color:var(--pur)}
+.pbadge.local{background:rgba(88,166,255,.18);color:var(--blu)}
+.sbadge{display:inline-block;padding:1px 7px;border-radius:4px;font-weight:700;font-size:10px}
+.sbadge.ok{background:rgba(63,185,80,.14);color:var(--grn)}
+.sbadge.err{background:rgba(248,81,73,.14);color:var(--red)}
+.sbadge.timeout{background:rgba(210,153,34,.14);color:var(--org)}
+.sbadge.other{background:rgba(139,148,158,.14);color:var(--mut)}
+.unid{font-style:italic;color:var(--mut)}
+.ra-pager{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:8px}
+.ra-pager button{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:2px 10px;font-size:13px;cursor:pointer}
+.ra-pager button:disabled{opacity:.35;cursor:default}
+code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:11px}
+
+/* HELM-197 collapsible sections (decision 20260906) */
+.collapse-tools{display:inline-flex;gap:6px;margin-left:12px;vertical-align:middle}
+.collapse-tools button{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:2px 10px;font-size:11px;cursor:pointer}
+.collapse-tools button:hover{border-color:var(--blu)}
+.sec-toggle{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px;line-height:1;padding:0 6px 0 0;margin:0;font-family:inherit}
+.sec-toggle:hover{color:var(--blu)}
+.collapsible.collapsed{min-height:0!important;align-self:start}
+.collapsible.collapsed > *:not(.sec-head){display:none!important}
+.collapsible.collapsed > .sec-head{margin-bottom:0}
+/* HELM-198 thermal-zone text colours: integer follows zone; GPU % blue */
+.tnum.GREEN{color:var(--grn,#3fb950)}.tnum.YELLOW{color:#eab308}.tnum.ORANGE{color:var(--org,#d29922)}.tnum.RED{color:var(--red,#f85149)}.tnum.UNKNOWN{color:var(--mut,#8b949e)}
+.gnum{color:var(--blu,#58a6ff)}
+:root[data-theme="light"] .tnum.GREEN{color:#1a7f37}:root[data-theme="light"] .tnum.YELLOW{color:#8a6500}:root[data-theme="light"] .tnum.ORANGE{color:#b35900}:root[data-theme="light"] .tnum.RED{color:#cf222e}:root[data-theme="light"] .gnum{color:#0969da}
+</style>
+</head><body>
+
+
+<span id="hdrTools" class="hdr-tools">
+  <span class="stat-badge tbadge UNKNOWN" id="tempBadge"
+        title="System on a Chip (SoC) max temperature — HELM thermal zone"
+        ><span id="tempBadgeText">– °C</span></span>
+  <span class="stat-badge mut" id="gpuBadge" title="GPU utilization — telemetry only; never a thermal/admission trigger">GPU –</span>
+  <span class="stat-badge mut" id="cpuBadge" title="CPU utilization (HELM /pressure cpu_pct)">CPU –</span>
+  <span class="stat-badge mut" id="ramBadge" title="RAM utilization (HELM /pressure ram_pct)">RAM –</span>
+  <a class="null-pill unknown" id="nullPill" href="null_events.json" target="_blank" rel="noopener"
+     title="Requests reaching HELM with no resolved priority. Click for the raw JSON."
+     aria-live="polite"><span class="np-dot"></span><span id="nullPillText">NULL EVENTS …</span></a>
+</span>
+
+<main>
+<div class="topbar">
+  <h1>HELM — management (by priority)</h1>
+  <span id="collapseTools" class="collapse-tools"></span>
+</div>
+<div class="sub">HELM · poll 2.5s · P1/P2 = cloud-eligible (operator) · P3–P7 = local-only · <span id="ts">…</span></div>
+
+<div id="banner-unreachable" class="banner err">⚠ HELM unreachable — proxy at :18790 not responding. Retrying…</div>
+<div id="banner-pending" class="banner pending">⏳ Waiting for HELM endpoint — <code>/api/requests-by-priority</code> not yet deployed. Header below is live from <code>/api/pressure</code>; by-priority lanes will populate automatically the moment the endpoint lands.</div>
+<div id="banner-stale" class="banner stale">Data is stale — last successful update <span id="stale-age"></span> ago.</div>
+
+<div class="hdr" id="hdr">
+  <div class="hstat"><span class="k">Pressure</span><span class="badge UNKNOWN" id="pstate">–</span></div>
+  <div class="hstat"><span class="k">Running / Cap</span><span class="v" id="hrun">–</span></div>
+  <div class="hstat"><span class="k">GPU Blocked</span><span class="v" id="hgpu">–</span></div>
+  <div class="hstat"><span class="k">Queue Depth</span><span class="v" id="hqueue">–</span></div>
+  <div class="hstat"><span class="k">Window</span><span class="v" id="hwin">–</span></div>
+</div>
+
+<!-- HELM-114 isolation status (decision 20260908, HELM ticket TBD-filed-below). Polled from the
+     live read-only GET /isolation (never a hardcoded value). Display-only: this page carries
+     no activate/deactivate control (matches the Caddy :9456 comment "control endpoints NOT
+     exposed" — see /etc/caddy/Caddyfile). A radio-button switcher is filed as follow-up work. -->
+<div class="card iso-card">
+  <h2>HELM isolation</h2>
+  <div class="iso-top">
+    <span class="badge ISO-UNKNOWN" id="iso-badge">UNKNOWN</span>
+    <div class="iso-meta">
+      <span>run_id: <b id="iso-run">–</b></span>
+      <span>owner: <b id="iso-owner">–</b></span>
+      <span>TTL remaining: <b id="iso-ttl">–</b></span>
+    </div>
+  </div>
+  <div class="iso-defs">
+  <table>
+    <thead><tr><th>Mode</th><th>Who is admitted</th><th>Who is refused / queued</th><th>How it ends</th><th>When to use</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>TRAFFIC</td>
+        <td>Everyone — normal routing, no gate</td>
+        <td>Nobody. Byte-for-byte pre-HELM-114 behaviour.</td>
+        <td>It's the default; nothing to end</td>
+        <td>Normal operation (always, unless a benchmark or a diagnostic is declared)</td>
+      </tr>
+      <tr>
+        <td>BENCHMARKING <span style="color:var(--mut);font-weight:400">(TESTING)</span></td>
+        <td>The memory system (the memory service/the memory search service/the memory augment service/the knowledge index/example-memory-chain/example-memory-bridge) and the benchmark harness itself</td>
+        <td>Everyone else — refused <code>503 helm_isolation_active</code>, told to retry later</td>
+        <td>Server-side TTL (default 6h, max 24h clamp) or an explicit deactivate</td>
+        <td>A benchmark owns the GPU and needs clean, uncontested runs</td>
+      </tr>
+      <tr>
+        <td>OFF</td>
+        <td>Nobody — memory included</td>
+        <td>Everyone — refused <code>503 helm_forwarding_off</code></td>
+        <td>Mandatory short TTL (≤900s), alerted loudly on entry and exit</td>
+        <td>Bypass diagnostic only — proving nothing else is reaching the GPU outside HELM</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="winbar">
+  <label for="win-global">Processed-count window — set all cards:</label>
+  <select id="win-global" aria-label="Global processed-count window"></select>
+  <button id="win-apply" type="button">apply to all</button>
+  <span id="win-pending" class="win-note">⏳ <code>/api/processed-count-by-priority</code> not yet deployed — counts will populate automatically when it lands.</span>
+</div>
+
+<div class="lanes" id="lanes"></div>
+
+<div class="card" id="outbound"></div>
+
+<div class="card">
+  <h2>Recent activity (all priorities)</h2>
+  <div class="ra-controls">
+    <label for="ra-size">Rows:</label>
+    <select id="ra-size" aria-label="Rows per page">
+      <option value="25">25</option><option value="50">50</option>
+      <option value="100" selected>100</option><option value="250">250</option>
+    </select>
+    <button id="ra-refresh" type="button" aria-label="Refresh activity now">↻ refresh</button>
+    <button id="ra-csv" type="button" aria-label="Export current page as CSV">⬇ CSV</button>
+    <span id="ra-auto" class="okmut"></span>
+  </div>
+  <div class="ra-status" id="ra-status"></div>
+  <div class="ra-wrap">
+  <table id="recent-table">
+    <thead><tr>
+      <th class="sortable" data-sort="ts" tabindex="0" role="button" aria-label="Sort by time">time <span class="arrow" id="arr-ts">▼</span></th>
+      <th class="sortable" data-sort="priority" tabindex="0" role="button" aria-label="Sort by priority">pri <span class="arrow" id="arr-priority"></span></th>
+      <th>agent</th><th>app</th><th>model</th><th>tier</th>
+      <th class="sortable" data-sort="status" tabindex="0" role="button" aria-label="Sort by status">status <span class="arrow" id="arr-status"></span></th>
+      <th class="sortable" data-sort="latency_ms" tabindex="0" role="button" aria-label="Sort by latency">latency <span class="arrow" id="arr-latency_ms"></span></th>
+    </tr></thead>
+    <tbody id="recent-body"><tr><td colspan="8" class="idle-msg">waiting for data…</td></tr></tbody>
+  </table>
+  </div>
+  <div class="ra-pager">
+    <button id="ra-prev" type="button" aria-label="Previous page">‹ prev</button>
+    <span id="ra-info">–</span>
+    <button id="ra-next" type="button" aria-label="Next page">next ›</button>
+  </div>
+</div>
+</main>
+
+
+<script>
+const $=id=>document.getElementById(id);
+/* v2.7: NULL EVENTS remains the header pill/sidecar monitor. The former NULL
+   lane is intentionally replaced by the live thermal/GPU chart below. */
+const PRIORITIES=['P1','P2','P3','P4','P5','P6','P7'];
+const CLOUD=new Set(['P1','P2']);
+const WINDOWS=[[3600,'1h'],[14400,'4h'],[21600,'6h'],[43200,'12h'],[86400,'24h']];
+const DEFAULT_WIN=86400;
+const LS_WIN_KEY='helm-mgmt-windows';   // {global:<s>, perCard:{P1:<s>,...}} — survives reload
+let lastGoodTs=null;
+
+function fmtMs(ms){
+  if(ms==null) return '–';
+  if(ms<1000) return ms+'ms';
+  return (ms/1000).toFixed(1)+'s';
+}
+function fmtAgo(t){
+  const s=Math.round((Date.now()-t)/1000);
+  if(s<60) return s+'s';
+  return Math.round(s/60)+'m';
+}
+function escapeHtml(s){
+  return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+/* Data-grounding labeling rule (Alpha 2 spec): never show a bare "unknown"/null identity.
+   agent -> "Unidentified request", app -> "not reported". Backend passthrough fix is a
+   separate fast-follow; this rule applies regardless. */
+function isUnid(v){ return v==null || v==='' || String(v).toLowerCase()==='unknown'; }
+function dispAgent(v){ return isUnid(v) ? '<span class="unid">Unidentified request</span>' : escapeHtml(v); }
+function dispApp(v){ return isUnid(v) ? '<span class="unid">not reported</span>' : escapeHtml(v); }
+
+async function fetchJson(path){
+  const r = await fetch(path, {cache:'no-store'});
+  return {ok:r.ok, status:r.status, body: r.ok ? await r.json() : null};
+}
+function setBanner(id, show){ $(id).classList.toggle('show', !!show); }
+
+/* ---------------- HELM-114 isolation status (decision 20260908) ----------------
+   Polls the live, unauthenticated GET /api/isolation (proxied to helm-proxy's
+   GET /isolation — read-only, no Bearer needed). NEVER hardcode a mode here:
+   on any fetch/parse failure this renders UNKNOWN in the failure colour, not
+   a default of TRAFFIC — the server fails safe to TRAFFIC internally (see
+   HELM-ISOLATION.md), but a client that silently assumed the same on a broken
+   fetch would hide the real problem (an unreachable endpoint) behind a
+   reassuring green badge. That is exactly the shape of failure this platform's
+   fail-open rule (CLAUDE_PART3 §3) bans. */
+function fmtTtl(s){
+  if(s==null) return '–';
+  s=Math.max(0, Math.round(s));
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+  if(h>0) return h+'h '+m+'m';
+  if(m>0) return m+'m '+sec+'s';
+  return sec+'s';
+}
+function renderIsolationUnknown(reason){
+  const b=$('iso-badge');
+  b.className='badge ISO-UNKNOWN';
+  // Show WHY, not just that it failed: a tooltip cannot be read from a screenshot (decision 20260908).
+  b.textContent='UNKNOWN (isolation endpoint unreachable: '+(reason||'no detail')+')';
+  b.title=reason||'';
+  $('iso-run').textContent='–';
+  $('iso-owner').textContent='–';
+  $('iso-ttl').textContent='–';
+}
+async function refreshIsolation(){
+  let r;
+  try{
+    r = await fetchJson('/api/isolation');
+  }catch(e){
+    renderIsolationUnknown(e && e.message);
+    return;
+  }
+  if(!r.ok || !r.body || typeof r.body.mode !== 'string'){
+    renderIsolationUnknown('HTTP '+(r?r.status:'?')+(r&&r.body?(' mode='+String(r.body.mode)):' no body'));
+    return;
+  }
+  const d=r.body;
+  const mode=d.mode;                      // TRAFFIC | TESTING | OFF (code names)
+  const label=(mode==='TESTING') ? 'BENCHMARKING (TESTING)' : mode;
+  const cls = (mode==='TRAFFIC'||mode==='TESTING'||mode==='OFF') ? 'ISO-'+mode : 'ISO-UNKNOWN';
+  const b=$('iso-badge');
+  b.className='badge '+cls;
+  b.textContent = (cls==='ISO-UNKNOWN') ? ('UNKNOWN (mode='+String(mode)+')') : label;
+  b.title='';
+  $('iso-run').textContent = d.run_id || '–';
+  $('iso-owner').textContent = d.owner || '–';
+  $('iso-ttl').textContent = d.override_active ? fmtTtl(d.expires_in_s) : '–';
+}
+
+/* ---------------- processed-count windows ---------------- */
+/* GLOBAL-CONTROL BEHAVIOR (documented decision): the "apply to all" button sets every card's
+   dropdown to the global select's value at the moment it is clicked. Per-card dropdowns remain
+   independently changeable afterward and are NOT silently re-synced by anything — only another
+   explicit "apply to all" click changes them again. This is the "simplest correct behavior"
+   option from the spec: no hidden override-tracking state, no surprise stomps. */
+let winState=(function(){
+  try{
+    const s=JSON.parse(localStorage.getItem(LS_WIN_KEY)||'null');
+    if(s && s.perCard) return s;
+  }catch(_){}
+  const perCard={}; PRIORITIES.forEach(p=>perCard[p]=DEFAULT_WIN);
+  return {global:DEFAULT_WIN, perCard};
+})();
+function saveWinState(){ try{ localStorage.setItem(LS_WIN_KEY, JSON.stringify(winState)); }catch(_){} }
+
+const countCache={};      // window_s -> {counts:{P1:n,...}, ts:epoch_ms, ok:bool}
+let countsPending=false;  // /api/processed-count-by-priority 404s (endpoint not deployed yet)
+
+function winOptions(sel, val, ariaLabel){
+  sel.innerHTML=WINDOWS.map(([s,l])=>`<option value="${s}" ${s===val?'selected':''}>${l}</option>`).join('');
+  if(ariaLabel) sel.setAttribute('aria-label', ariaLabel);
+}
+
+async function refreshCounts(onlyWindows){
+  const wins = onlyWindows || [...new Set(Object.values(winState.perCard))];
+  let saw404=false, sawOk=false;
+  await Promise.all(wins.map(async w=>{
+    try{
+      const r=await fetchJson('/api/processed-count-by-priority?window_s='+w);
+      if(r.ok){ countCache[w]={counts:r.body.counts||{}, ts:Date.now(), ok:true}; sawOk=true; }
+      else if(r.status===404){ saw404=true; }
+      else if(countCache[w]){ countCache[w].ok=false; }
+    }catch(e){ if(countCache[w]) countCache[w].ok=false; }
+  }));
+  if(sawOk) countsPending=false; else if(saw404) countsPending=true;
+  renderCounts();
+}
+
+/* Patches count text/stale glyphs in place — never re-renders the lane DOM, so the 60s count
+   refresh can never reset scroll position, lane pagination, or an open dropdown. */
+function renderCounts(){
+  $('win-pending').classList.toggle('show', countsPending);
+  PRIORITIES.forEach(p=>{
+    const w=winState.perCard[p];
+    const c=countCache[w];
+    const el=$('cnt-'+p), st=$('cntstale-'+p);
+    if(!el) return;
+    if(c && c.counts){
+      const n=c.counts[p];
+      el.innerHTML=(n!=null?Number(n).toLocaleString():'0')+' <span class="u">items</span>';
+      if(!c.ok && c.ts){ st.textContent='⚠ stale '+fmtAgo(c.ts); st.classList.add('show'); st.title='Count refresh failed — showing last good value from '+fmtAgo(c.ts)+' ago'; }
+      else st.classList.remove('show');
+    }else{
+      el.innerHTML='– <span class="u">items</span>';
+      if(!countsPending && c && !c.ok){ st.textContent='⚠ no data'; st.classList.add('show'); }
+      else st.classList.remove('show');
+    }
+  });
+}
+
+
+function thermalZone(st){return ['GREEN','YELLOW','ORANGE','RED'].includes(st)?st:'UNKNOWN'}
+/* HELM-197: collapsible sections. Toggle lives on the stable card wrapper's header;
+   data panels are re-rendered by id inside the card, so state survives polling. */
+(function(){
+  var PAGE=(location.pathname.split('/').pop()||'index.html').replace(/\.html$/,'');
+  function key(id){return 'helm-ui-collapse:'+PAGE+':'+id}
+  function get(id){try{return localStorage.getItem(key(id))==='1'}catch(_){return false}}
+  function put(id,v){try{if(v)localStorage.setItem(key(id),'1');else localStorage.removeItem(key(id))}catch(_){}}
+  function apply(card,btn,c){card.classList.toggle('collapsed',c);btn.setAttribute('aria-expanded',c?'false':'true');btn.textContent=c?'▸':'▾';btn.title=c?'Expand section':'Collapse section'}
+  var secs=[];
+  window.helmInitCollapse=function(){
+    document.querySelectorAll('main .card, main .lane').forEach(function(card,i){
+      if(card.classList.contains('collapsible'))return;
+      var head=card.firstElementChild; if(!head)return;
+      var h=head.querySelector('h2,.lane-id,.thermal-title')||head;
+      var label=(h.textContent||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+      var id=card.id||label||('sec'+i);
+      card.classList.add('collapsible'); head.classList.add('sec-head');
+      var b=document.createElement('button'); b.type='button'; b.className='sec-toggle';
+      b.setAttribute('aria-label','Toggle section '+(h.textContent||id).trim());
+      b.setAttribute('aria-controls',id); if(!card.id)card.id=id;
+      h.insertBefore(b,h.firstChild);
+      apply(card,b,get(id));
+      b.addEventListener('click',function(e){e.stopPropagation();var c=!card.classList.contains('collapsed');apply(card,b,c);put(id,c)});
+      secs.push({id:id,card:card,btn:b});
+    });
+  };
+  function all(c){secs.forEach(function(s){apply(s.card,s.btn,c);put(s.id,c)})}
+  var tools=document.getElementById('collapseTools');
+  if(tools){
+    tools.innerHTML='<button type="button" id="collapseAll">Collapse all</button><button type="button" id="expandAll">Expand all</button>';
+    document.getElementById('collapseAll').addEventListener('click',function(){all(true)});
+    document.getElementById('expandAll').addEventListener('click',function(){all(false)});
+  }
+})();
+
+/* ---------------- priority lanes (skeleton built once; ticks patch subelements) ---------------- */
+const laneState={};      // p -> {page:1} (1-based); survives re-renders
+let lastLaneItems={};    // p -> items[] from last tick, for pager re-render
+
+function thermalCardHtml(){
+  return `<div class="lane thermal-lane" id="thermalGraphLane">
+    <div class="thermal-head">
+      <span class="thermal-title">THERMAL / GPU</span>
+      <span class="thermal-window">last 240s</span>
+    </div>
+    <div class="thermal-current">
+      <div class="tc"><span class="tk">TEMP</span><span class="tv" id="tg-temp">–</span></div>
+      <div class="tc"><span class="tk">GPU</span><span class="tv" id="tg-gpu">–</span></div>
+      <div class="tc"><span class="tk">CPU</span><span class="tv" id="tg-cpu">–</span></div>
+      <div class="tc"><span class="tk">RAM</span><span class="tv" id="tg-ram">–</span></div>
+    </div>
+    <div class="thermal-chart-wrap"><canvas id="thermalChart" aria-label="HELM temperature and GPU utilization over the last 240 seconds"></canvas></div>
+    <div class="thermal-legend"><span><i class="sw"></i>Temp °C</span><span><i class="sw gpu"></i>GPU %</span><span class="thermal-note" id="tg-note">volatile history</span></div>
+  </div>`;
+}
+
+function buildLanes(){
+  const cards = PRIORITIES.map(p=>{
+    const isCloud=CLOUD.has(p);
+    const cls=isCloud?'cloud':'local';
+    const tag=isCloud?'cloud-eligible':'local-only';
+    laneState[p]={page:1};
+    return `<div class="lane ${cls} idle" id="lane-${p}">
+      <div class="lane-head">
+        <span class="lane-id"><span class="dot" id="dot-${p}"></span>${p}</span>
+        <span class="lane-tag ${cls}">${tag}</span>
+      </div>
+      <div class="lane-count-row">
+        <span class="lane-count" id="cnt-${p}">– <span class="u">items</span></span>
+        <span class="cnt-stale" id="cntstale-${p}"></span>
+        <select class="win-sel" id="win-${p}"></select>
+      </div>
+      <div class="lane-stats" id="stats-${p}"></div>
+      <div id="mix-${p}"></div>
+      <div class="lane-body" id="body-${p}"><div class="idle-msg">waiting for data…</div></div>
+      <div class="lane-pager" id="pager-${p}"></div>
+    </div>`;
+  });
+  $('lanes').innerHTML = thermalCardHtml()+cards.join('');
+  PRIORITIES.forEach(p=>{
+    const sel=$('win-'+p);
+    winOptions(sel, winState.perCard[p], p+' processed-count window');
+    sel.addEventListener('change', ()=>{
+      winState.perCard[p]=Number(sel.value);
+      saveWinState();
+      refreshCounts([Number(sel.value)]);
+    });
+  });
+  // lane pager clicks — delegated to the stable container so re-renders can't drop handlers
+  $('lanes').addEventListener('click', e=>{
+    const b=e.target.closest('button[data-lp]');
+    if(!b) return;
+    const p=b.dataset.lp, dir=Number(b.dataset.dir);
+    laneState[p].page+=dir;
+    renderLaneBody(p, lastLaneItems[p]||[]);
+  });
+}
+
+/* ---------------- v2.7 thermal/GPU graph (volatile in-memory, 240 s) ----------------
+   Two lines only: SoC/ACPI max temperature + GPU utilization. CPU/RAM remain
+   numeric readouts so the chart stays readable. Server-supplied threshold guides
+   make the graph follow live HELM config rather than hard-coded UI temperatures. */
+const THERMAL_GRAPH_WINDOW_S=240;
+let thermalGraphPayload=null;
+let thermalGraphErr=null;
+
+function tgCss(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function tgNum(v,suffix){ return v==null?'–':Math.round(Number(v))+suffix; }
+function tgDraw(){
+  const canvas=$('thermalChart'); if(!canvas) return;
+  const wrap=canvas.parentElement, dpr=window.devicePixelRatio||1;
+  const w=Math.max(160,Math.floor(wrap.clientWidth)), h=Math.max(110,Math.floor(wrap.clientHeight));
+  if(canvas.width!==Math.floor(w*dpr)||canvas.height!==Math.floor(h*dpr)){
+    canvas.width=Math.floor(w*dpr); canvas.height=Math.floor(h*dpr);
+  }
+  const ctx=canvas.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h);
+  const mut=tgCss('--mut')||'#8b949e', bd=tgCss('--bd')||'#30363d', tempCol=tgCss('--org')||'#d29922', gpuCol=tgCss('--blu')||'#58a6ff';
+  const red=tgCss('--red')||'#f85149';
+  const pts=(thermalGraphPayload&&thermalGraphPayload.points)||[];
+  const th=(thermalGraphPayload&&thermalGraphPayload.thresholds_c)||{};
+  const pad={l:28,r:23,t:5,b:15}, pw=w-pad.l-pad.r, ph=h-pad.t-pad.b;
+  // Temperature scale intentionally stable so slope is visually meaningful between refreshes.
+  const temps=pts.map(p=>p.temp_c).filter(v=>v!=null).map(Number);
+  const tMin=Math.min(70, ...(temps.length?temps:[70]));
+  const tMax=Math.max(100, th.red!=null?Number(th.red)+4:100, ...(temps.length?temps:[100]));
+  const tx=age=>pad.l+pw*(1-Math.max(0,Math.min(THERMAL_GRAPH_WINDOW_S,Number(age)||0))/THERMAL_GRAPH_WINDOW_S);
+  const ty=v=>pad.t+ph*(1-(Number(v)-tMin)/Math.max(1,tMax-tMin));
+  const gy=v=>pad.t+ph*(1-Math.max(0,Math.min(100,Number(v)))/100);
+  ctx.font='8px Arial'; ctx.lineWidth=1; ctx.fillStyle=mut;
+  // light horizontal guides + left temperature labels
+  [80,90,100].forEach(v=>{ if(v<tMin||v>tMax)return; const y=ty(v); ctx.strokeStyle=bd; ctx.setLineDash([2,3]); ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillText(String(v),2,y+3); });
+  // HELM thresholds come from backend. YELLOW/ORANGE/RED guides are distinct.
+  [['yellow','--mut'],['orange','--org'],['red','--red']].forEach(([k,cvar])=>{
+    const v=th[k]; if(v==null||v<tMin||v>tMax)return; const y=ty(v);
+    ctx.strokeStyle=(k==='red'?red:(k==='orange'?tempCol:mut)); ctx.setLineDash([5,3]);
+    ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();
+  });
+  ctx.setLineDash([]); ctx.fillStyle=mut; ctx.fillText('240s',pad.l,h-2); ctx.fillText('now',w-pad.r-15,h-2); ctx.fillText('100%',w-pad.r+2,pad.t+3); ctx.fillText('0',w-pad.r+7,h-pad.b);
+  function line(key,yfn,color){
+    let open=false; ctx.strokeStyle=color; ctx.lineWidth=1.6; ctx.beginPath();
+    pts.forEach(p=>{ const v=p[key]; if(v==null||p.age_s==null){open=false;return;} const x=tx(p.age_s),y=yfn(v); if(!open){ctx.moveTo(x,y);open=true;} else ctx.lineTo(x,y); });
+    ctx.stroke();
+  }
+  line('temp_c',ty,tempCol); line('gpu_pct',gy,gpuCol);
+  if(!pts.length){ ctx.fillStyle=mut; ctx.font='11px Arial'; ctx.fillText(thermalGraphErr?'thermal history unavailable':'waiting for thermal history…',pad.l+8,pad.t+ph/2); }
+}
+
+function tgUpdateReadouts(d){
+  const pts=(d&&d.points)||[], p=pts.length?pts[pts.length-1]:null;
+  if(!p) return;
+  $('tg-temp').textContent=tgNum(p.temp_c,'°C'); $('tg-gpu').textContent=tgNum(p.gpu_pct,'%');
+  $('tg-temp').className='tv tnum '+thermalZone(p.temp_c==null?null:p.state); $('tg-gpu').className='tv gnum';   // HELM-198
+  $('tg-cpu').textContent=tgNum(p.cpu_pct,'%'); $('tg-ram').textContent=tgNum(p.ram_pct,'%');
+  const lane=$('thermalGraphLane'), st=p.state||'UNKNOWN';
+  lane.classList.toggle('red',st==='RED'); lane.classList.toggle('hot',st==='ORANGE'||st==='YELLOW');
+  const rate=p.rate_c_per_s;
+  $('tg-note').textContent=(rate!=null?((Number(rate)>=0?'+':'')+Number(rate).toFixed(2)+'°C/s'):'rate –')+
+    (d.incident_active?' · RED incident':'');
+}
+
+async function refreshThermalGraph(){
+  try{
+    /* 240 points for a 240 s window at the page's own 2.5 s tick (20260930,
+       LEAN: 1 Hz x 600 points was ~60 KB/s per open tab for no visible gain). */
+    const r=await fetchJson('/api/thermal-history?window_s='+THERMAL_GRAPH_WINDOW_S+'&max_points=240');
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    thermalGraphPayload=r.body; thermalGraphErr=null; tgUpdateReadouts(r.body); tgDraw();
+  }catch(e){ thermalGraphErr=e&&e.message; tgDraw(); }
+}
+window.addEventListener('resize',()=>tgDraw());
+
+/* ---- COMPLETED-REQUEST LINGER (owner request 20260725) -------------------
+   A request used to vanish from its lane the instant it finished, so there was
+   no chance to read it. Finished items now stay visible for LINGER_MS in a
+   'done' state, then are evicted — and that same eviction is what triggers the
+   Recent Activity refresh, so the hand-off from lane -> bottom table is one
+   function rather than two unrelated timers. The manual Refresh button flushes
+   every lingering item immediately and does the same hand-off. */
+const LINGER_MS = 20000;
+const laneLinger = {};        // p -> Map(key -> {item, goneAt})
+let lingerHandoffPending = false;
+
+/* No stable request id in the payload, so key on the fields that are present.
+   ts is the request start, which is unique enough per (agent, model). */
+function reqKey(r){
+  return [r.agent_id||'?', r.model||'?', r.ts||r.started_at||''].join('|');
+}
+
+/* Diff live items against last tick; anything that disappeared starts lingering. */
+function updateLinger(p, liveItems){
+  const now = Date.now();
+  if(!laneLinger[p]) laneLinger[p] = new Map();
+  const store = laveGet(p);
+  const liveKeys = new Set(liveItems.map(reqKey));
+  // anything we were showing last tick that is now gone -> linger as 'done'
+  (lastLaneItems[p]||[]).forEach(r=>{
+    const k=reqKey(r);
+    if(!liveKeys.has(k) && !store.has(k)){
+      store.set(k, {item:Object.assign({}, r, {state:'done'}), goneAt:now});
+    }
+  });
+  // a key that came back live must not also linger
+  liveKeys.forEach(k=>store.delete(k));
+  // evict expired, and hand off to Recent Activity when any actually expire
+  let expired=false;
+  store.forEach((v,k)=>{ if(now - v.goneAt >= LINGER_MS){ store.delete(k); expired=true; } });
+  if(expired) scheduleLingerHandoff();
+  return Array.from(store.values()).map(v=>v.item);
+}
+function laveGet(p){ return laneLinger[p]; }
+
+/* Coalesce: many lanes can expire in the same tick — refresh the table once. */
+function scheduleLingerHandoff(){
+  if(lingerHandoffPending) return;
+  lingerHandoffPending = true;
+  setTimeout(()=>{
+    lingerHandoffPending = false;
+    try{ if(typeof fetchActivity==='function' && raIsDefaultView()) fetchActivity({quiet:true}); }catch(_){}
+  }, 250);
+}
+
+/* Refresh button: drop every lingering item now and push straight to the table. */
+function flushLinger(){
+  Object.keys(laneLinger).forEach(p=>laneLinger[p] && laneLinger[p].clear());
+  try{ if(typeof updateLanes==='function' && window.__lastPriPayload) updateLanes(window.__lastPriPayload); }catch(_){}
+  scheduleLingerHandoff();
+}
+
+function itemHtml(r){
+  const stateCls=r.state==='waiting'?' wait':(r.state==='done'?' done':'');
+  const timing=r.state==='waiting' ? 'waited '+fmtMs(r.waited_ms)
+             : (r.state==='done' ? 'done · '+fmtMs(r.elapsed_ms) : fmtMs(r.elapsed_ms));
+  return `<div class="req${stateCls}"><span class="a1">${dispAgent(r.agent_id)}</span> <span class="a2">${dispApp(r.app_id)}</span><br><span class="a2">${escapeHtml(r.model||'?')} · ${escapeHtml(r.tier||'?')} · ${timing}</span></div>`;
+}
+
+function renderLaneBody(p, items){
+  const body=$('body-'+p), pager=$('pager-'+p);
+  const st=laneState[p];
+  const per=10, pages=Math.max(1, Math.ceil(items.length/per));
+  if(st.page>pages) st.page=pages;
+  if(st.page<1) st.page=1;
+  const prevScroll=body.scrollTop;
+  if(!items.length){
+    body.innerHTML='<div class="idle-msg">idle — no in-flight or waiting requests</div>';
+    pager.innerHTML='';
+  }else{
+    const slice=items.slice((st.page-1)*per, st.page*per);
+    const inf=slice.filter(r=>r.state==='inflight'||(!r.state)), wai=slice.filter(r=>r.state==='waiting'),
+          don=slice.filter(r=>r.state==='done');
+    const nInf=items.filter(r=>r.state==='inflight'||(!r.state)).length,
+          nWai=items.filter(r=>r.state==='waiting').length,
+          nDon=items.filter(r=>r.state==='done').length;
+    body.innerHTML =
+      (inf.length?`<div class="sec-label">in-flight (${nInf})</div>`+inf.map(itemHtml).join(''):'')+
+      (wai.length?`<div class="sec-label">waiting (${nWai})</div>`+wai.map(itemHtml).join(''):'')+
+      (don.length?`<div class="sec-label done-label">just finished (${nDon}) · ${Math.round(LINGER_MS/1000)}s</div>`+don.map(itemHtml).join(''):'');
+    pager.innerHTML = pages>1
+      ? `<button data-lp="${p}" data-dir="-1" aria-label="${p} previous page" ${st.page<=1?'disabled':''}>‹</button> Page ${st.page} of ${pages} <button data-lp="${p}" data-dir="1" aria-label="${p} next page" ${st.page>=pages?'disabled':''}>›</button>`
+      : '';
+  }
+  body.scrollTop=prevScroll;
+}
+
+function updateLanes(d){
+  window.__lastPriPayload = d;
+  const byPriority=d.by_priority||{}, itemsByPri=d.items_by_priority||null;
+  const infByPri={}, waitByPri={};
+  (d.inflight||[]).forEach(r=>{(infByPri[(r.priority||'NULL')]=infByPri[(r.priority||'NULL')]||[]).push(r)});
+  (d.waiting||[]).forEach(r=>{(waitByPri[(r.priority||'NULL')]=waitByPri[(r.priority||'NULL')]||[]).push(r)});
+
+  PRIORITIES.forEach(p=>{
+    const bp=byPriority[p]||{};
+    // new contract field preferred; fall back to legacy inflight[]/waiting[] arrays (3-tier degradation)
+    let items;
+    if(itemsByPri){
+      items=(itemsByPri[p]||[]).map(r=>({state:r.state||'inflight',...r}));
+    }else{
+      items=(infByPri[p]||[]).map(r=>({state:'inflight',...r}))
+        .concat((waitByPri[p]||[]).map(r=>({state:'waiting',...r})));
+    }
+    const lingering = updateLinger(p, items);
+    items = items.concat(lingering);
+    lastLaneItems[p]=items.filter(r=>r.state!=='done');   // never re-linger a lingering item
+    const active=items.filter(r=>r.state!=='done').length>0;
+    $('lane-'+p).classList.toggle('idle', !active);
+    $('dot-'+p).classList.toggle('active', active);
+    $('stats-'+p).innerHTML=
+      `<span>inflight <b>${bp.inflight ?? items.filter(r=>r.state!=='waiting').length}</b></span>`+
+      `<span>waiting <b>${bp.waiting ?? items.filter(r=>r.state==='waiting').length}</b></span>`+
+      `<span>recent <b>${bp.recent ?? '–'}</b></span>`+
+      `<span>avg lat <b>${bp.avg_latency_ms!=null?fmtMs(bp.avg_latency_ms):'–'}</b></span>`;
+    let mixHtml='';
+    if(bp.status_mix && Object.keys(bp.status_mix).length){
+      mixHtml+='<div class="status-mix">'+Object.entries(bp.status_mix).map(([k,v])=>{
+        const kl=String(k).toLowerCase();
+        const scls = kl.includes('err')||kl.includes('fail')||/^5\d\d$/.test(kl)||/^4\d\d$/.test(kl) ? 'err' : kl.includes('timeout') ? 'timeout' : 'ok';
+        return `<span class="chip ${scls}">${escapeHtml(k)}: ${v}</span>`;
+      }).join('')+'</div>';
+    }
+    const models=bp.models;
+    const mEntries=Array.isArray(models)?models.map(m=>[m,null]):Object.entries(models||{});
+    if(mEntries.length){
+      mixHtml+='<div class="chips">'+mEntries.map(([m,c])=>`<span class="chip">${escapeHtml(m)}${c!=null?' ×'+c:''}</span>`).join('')+'</div>';
+    }
+    $('mix-'+p).innerHTML=mixHtml;
+    renderLaneBody(p, items);
+  });
+}
+
+function renderHeader(pressure, windowS){
+  const st=(pressure && pressure.state)||'UNKNOWN';
+  $('pstate').textContent=st;
+  $('pstate').className='badge '+(['GREEN','ORANGE','RED'].includes(st)?st:'UNKNOWN');
+  $('hrun').textContent=pressure?(pressure.running ?? '–')+' / '+(pressure.max_concurrency ?? '–'):'–';
+  $('hgpu').textContent=pressure?(pressure.gpu_blocked ?? '–'):'–';
+  $('hqueue').textContent=pressure?(pressure.queue_depth ?? '–'):'–';
+  $('hwin').textContent=windowS?windowS+'s':'–';
+  updateHdrBadges(pressure);
+  if(pressure){
+    if($('tg-temp')){ $('tg-temp').textContent=tgNum(pressure.thermal_max_c,'°C'); $('tg-temp').className='tv tnum '+thermalZone(pressure.thermal_max_c==null?null:pressure.thermal_state); }
+    if($('tg-gpu')){ $('tg-gpu').textContent=tgNum(pressure.gpu_pct,'%'); $('tg-gpu').className='tv gnum'; }
+    if($('tg-cpu')) $('tg-cpu').textContent=tgNum(pressure.cpu_pct,'%');
+    if($('tg-ram')) $('tg-ram').textContent=tgNum(pressure.ram_pct,'%');
+  }
+}
+
+/* Top-nav live badges (decision 20260926) — reuses the pressure object already fetched
+   for renderHeader above; no extra request. thermal_max_c/thermal_state are live
+   on /pressure today. cpu_pct/ram_pct are a HELM-175 in-flight field (
+   ORANGE/RED-only at first) — show "–" rather than a fabricated 0 until present.
+   gpu_pct is not exposed by HELM anywhere as of 20260926 (nvidia-smi utilization
+   is read internally by _gpu_blocked() but never returned on /pressure or
+   /metrics) — always "–" today; checked defensively in case HELM adds it later. */
+function updateHdrBadges(pressure){
+  const tb=$('tempBadge'), tt=$('tempBadgeText');
+  if(tb && tt){
+    const tst=['GREEN','YELLOW','ORANGE','RED'].includes(pressure&&pressure.thermal_state)?pressure.thermal_state:'UNKNOWN';
+    tb.className='stat-badge tbadge '+tst;
+    const c=(pressure && pressure.thermal_max_c!=null)?Math.round(pressure.thermal_max_c)+'°C':'–';
+    tt.innerHTML='<span class="tnum '+tst+'">'+c+'</span>'+(tst!=='UNKNOWN'?' '+tst:'');   // HELM-198: integer coloured by zone; unknown -> muted
+    tb.title='System on a Chip (SoC) max temperature — HELM thermal zone'+(tst!=='UNKNOWN'?' ('+tst+')':'');
+  }
+  const gpu=$('gpuBadge'); if(gpu) gpu.innerHTML='GPU <span class="gnum">'+(pressure&&pressure.gpu_pct!=null?Math.round(pressure.gpu_pct)+'%':'–')+'</span>';
+  const cpu=$('cpuBadge'); if(cpu) cpu.textContent='CPU '+(pressure&&pressure.cpu_pct!=null?Math.round(pressure.cpu_pct)+'%':'–');
+  const ram=$('ramBadge'); if(ram) ram.textContent='RAM '+(pressure&&pressure.ram_pct!=null?Math.round(pressure.ram_pct)+'%':'–');
+}
+
+/* ---------------- recent activity (server-side pagination) ---------------- */
+const ra={page:1, pageSize:100, sort:'ts', dir:'desc', total:0, rows:[], live:false, loading:false};
+let raFallbackRows=null;   // legacy recent[] from requests-by-priority payload while endpoint pending
+
+function raIsDefaultView(){ return ra.page===1 && ra.sort==='ts' && ra.dir==='desc'; }
+
+function setRaStatus(kind, extra){
+  const el=$('ra-status');
+  if(kind==='loading') el.innerHTML='<span class="okmut"><span class="spin" role="status" aria-label="loading"></span> loading…</span>';
+  else if(kind==='pending') el.innerHTML='<span class="pend">⏳ waiting for <code>/api/recent-activity</code> — showing the live payload’s last-15 fallback below; full paginated history lands automatically with the endpoint.</span>';
+  else if(kind==='error') el.innerHTML='<span class="err">⚠ activity fetch failed'+(extra?' — '+escapeHtml(extra):'')+' · retrying on next cycle</span>';
+  else if(kind==='truncated') el.innerHTML='<span class="okmut">note: history truncated server-side</span>';
+  else el.innerHTML='';
+}
+
+function sBadge(status){
+  const stl=String(status==null?'':status).toLowerCase();
+  const cls = stl.includes('err')||stl.includes('fail')||/^5\d\d$/.test(stl)||/^4\d\d$/.test(stl) ? 'err'
+    : stl.includes('timeout') ? 'timeout'
+    : stl.includes('ok')||stl.includes('success')||stl.includes('done')||/^2\d\d$/.test(stl) ? 'ok' : 'other';
+  return `<span class="sbadge ${cls}">${escapeHtml(status==null?'–':status)}</span>`;
+}
+function modelDisplayName(model){
+  // Display-only aliases: routing, history payloads and CSV keep the raw ID.
+  switch(model){
+    case 'semif_qwen3_06b': return 'SemIF (0.6B)';
+    case 'semif_qwen35_4b': return 'SemIF (4B)';
+    default: return model;
+  }
+}
+function raRowHtml(r){
+  /* P0 = a request that reached HELM with NO resolved priority (owner 20260725).
+     Not a real HELM level — P0 is a display/sort alias for the ABSENCE of one, so
+     ungated traffic sorts ahead of P1 instead of collating after P7 or vanishing
+     into a blank cell. Historical only since the embeddings gate landed 22:10. */
+  const rPri=(r.priority||'P0');
+  const isCloud=CLOUD.has(rPri);
+  const t=r.ts?new Date(r.ts).toLocaleTimeString():'–';
+  return `<tr>
+    <td>${t}</td>
+    <td><span class="pbadge ${rPri==='P0'?'ungated':(isCloud?'cloud':'local')}"
+        ${rPri==='P0'?'title="No priority was resolved for this request — ungated. Displayed as P0 so it sorts before P1."':''}
+        >${escapeHtml(rPri)}</span></td>
+    <td>${dispAgent(r.agent_id)}</td>
+    <td>${dispApp(r.app_id)}</td>
+    <td title="${escapeHtml(r.model||'')}">${escapeHtml(modelDisplayName(r.model||''))}</td>
+    <td>${escapeHtml(r.tier||'')}</td>
+    <td>${sBadge(r.status)}</td>
+    <td>${fmtMs(r.latency_ms)}</td>
+  </tr>`;
+}
+
+function renderActivity(){
+  const body=$('recent-body');
+  if(!ra.rows.length){
+    body.innerHTML='<tr><td colspan="8" class="idle-msg">no activity in this range</td></tr>';
+  }else{
+    body.innerHTML=raSortRows(ra.rows).map(raRowHtml).join('');
+  }
+  const pages=Math.max(1, Math.ceil(ra.total/ra.pageSize));
+  const a=ra.total?((ra.page-1)*ra.pageSize+1):0;
+  const b=Math.min(ra.page*ra.pageSize, ra.total);
+  $('ra-info').textContent=`Showing ${a.toLocaleString()}-${b.toLocaleString()} of ${ra.total.toLocaleString()} · Page ${ra.page} of ${pages}`;
+  $('ra-prev').disabled=ra.page<=1;
+  $('ra-next').disabled=ra.page>=pages;
+  ['ts','priority','status','latency_ms'].forEach(f=>{
+    $('arr-'+f).textContent = ra.sort===f ? (ra.dir==='desc'?'▼':'▲') : '';
+  });
+  $('ra-auto').textContent = raIsDefaultView() ? '· auto-refresh 20s' : '· auto-refresh paused (custom page/sort) — use ↻';
+}
+
+function renderActivityFallback(){
+  const body=$('recent-body');
+  if(raFallbackRows && raFallbackRows.length){
+    body.innerHTML=raFallbackRows.slice(0,15).map(raRowHtml).join('');
+  }else{
+    body.innerHTML='<tr><td colspan="8" class="idle-msg">waiting for /api/recent-activity…</td></tr>';
+  }
+  $('ra-info').textContent='–';
+  $('ra-prev').disabled=true; $('ra-next').disabled=true;
+  $('ra-auto').textContent='';
+}
+
+/* Server sorts lexically and has no concept of P0, so normalise priority ordering
+   on the rows we actually hold. Ranks P0 first, then P1..P7, unknown last. */
+function raPriRank(v){
+  const m=/^P?(\d+)$/.exec(String(v||'P0').trim());
+  return m ? Number(m[1]) : 99;
+}
+function raSortRows(rows){
+  if(ra.sort!=='priority') return rows;
+  const sign = (ra.dir==='desc') ? -1 : 1;
+  return rows.slice().sort((a,b)=>{
+    const d=(raPriRank(a.priority)-raPriRank(b.priority))*sign;
+    return d!==0 ? d : (String(b.ts||'')).localeCompare(String(a.ts||''));
+  });
+}
+
+async function fetchActivity(opts){
+  opts=opts||{};
+  if(ra.loading) return;
+  ra.loading=true;
+  $('recent-body').classList.add('loading');
+  if(!opts.silent) setRaStatus('loading');
+  try{
+    const q=`/api/recent-activity?page=${ra.page}&page_size=${ra.pageSize}&sort=${ra.sort}&dir=${ra.dir}`;
+    const r=await fetchJson(q);
+    if(r.ok){
+      ra.live=true;
+      ra.total=r.body.total||0;
+      ra.rows=r.body.rows||[];
+      // trust but clamp: if server echoes a different page, follow it
+      if(r.body.page) ra.page=r.body.page;
+      renderActivity();
+      setRaStatus(r.body.truncated?'truncated':'');
+    }else if(r.status===404){
+      ra.live=false;
+      renderActivityFallback();
+      setRaStatus('pending');
+    }else{
+      setRaStatus('error','HTTP '+r.status);
+    }
+  }catch(e){
+    setRaStatus('error','network error');
+  }
+  $('recent-body').classList.remove('loading');
+  ra.loading=false;
+}
+
+function wireActivity(){
+  $('ra-size').addEventListener('change', ()=>{
+    ra.pageSize=Number($('ra-size').value); ra.page=1; fetchActivity();
+  });
+  $('ra-prev').addEventListener('click', ()=>{ if(ra.page>1){ ra.page--; fetchActivity(); } });
+  $('ra-next').addEventListener('click', ()=>{ ra.page++; fetchActivity(); });
+  $('ra-refresh').addEventListener('click', ()=>fetchActivity());
+  document.querySelectorAll('th.sortable').forEach(th=>{
+    const act=()=>{
+      const f=th.dataset.sort;
+      if(ra.sort===f) ra.dir=(ra.dir==='desc'?'asc':'desc');
+      else { ra.sort=f; ra.dir='desc'; }
+      ra.page=1;
+      fetchActivity();
+    };
+    th.addEventListener('click', act);
+    th.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); act(); } });
+  });
+  $('ra-csv').addEventListener('click', ()=>{
+    const rows=ra.live?ra.rows:(raFallbackRows||[]);
+    const cols=['ts','priority','agent_id','app_id','model','tier','status','latency_ms'];
+    const esc=v=>{ v=v==null?'':String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+    const csv=[cols.join(',')].concat(rows.map(r=>cols.map(c=>esc(r[c])).join(','))).join('\n');
+    const blob=new Blob([csv],{type:'text/csv'});
+    const aEl=document.createElement('a');
+    aEl.href=URL.createObjectURL(blob);
+    aEl.download='helm-recent-activity-p'+ra.page+'-'+new Date().toISOString().replace(/[:.]/g,'').slice(0,15)+'.csv';
+    aEl.click();
+    URL.revokeObjectURL(aEl.href);
+  });
+  /* AUTO-REFRESH DECISION (documented): silent 20s refresh runs ONLY on the default view
+     (page 1, sort ts desc). If the operator has navigated to another page or changed sort,
+     refreshing would swap rows under them mid-read — so we pause and show "auto-refresh
+     paused", leaving the manual ↻ button. While the endpoint is still pending (404), the 20s
+     cycle keeps probing so the table self-upgrades the moment the backend lands. */
+  setInterval(()=>{
+    if(!ra.live || raIsDefaultView()) fetchActivity({silent:true});
+  }, 20000);
+}
+
+/* ---------------- main tick (2.5s, by-priority + header) ---------------- */
+async function tick(){
+  let byPriResult=null, pressureFallback=null;
+  let networkErr=false;
+
+  try{
+    byPriResult = await fetchJson('/api/requests-by-priority');
+  }catch(e){ networkErr=true; }
+
+  if(byPriResult && byPriResult.ok){
+    const d=byPriResult.body;
+    setBanner('banner-unreachable', false);
+    setBanner('banner-pending', false);
+    lastGoodTs=Date.now();
+    setBanner('banner-stale', false);
+    $('ts').textContent=new Date().toLocaleTimeString();
+    renderHeader(d.pressure, d.window_s);
+    updateLanes(d);
+    if(d.recent && d.recent.length){
+      raFallbackRows=d.recent;
+      if(!ra.live) renderActivityFallback();
+    }
+    return;
+  }
+
+  // by-priority endpoint not live (404 etc.) — fall back to /api/pressure for the header,
+  // show lanes as pending; only claim HELM unreachable if pressure also fails at network level.
+  try{
+    pressureFallback = await fetchJson('/api/pressure');
+  }catch(e){ networkErr=true; }
+
+  if(networkErr || !pressureFallback || (!pressureFallback.ok && !byPriResult)){
+    setBanner('banner-unreachable', true);
+    setBanner('banner-pending', false);
+    $('ts').textContent=new Date().toLocaleTimeString()+' (unreachable)';
+    if(lastGoodTs){
+      setBanner('banner-stale', true);
+      $('stale-age').textContent=fmtAgo(lastGoodTs);
+    }
+    return;
+  }
+
+  setBanner('banner-unreachable', false);
+  setBanner('banner-pending', true);
+  $('ts').textContent=new Date().toLocaleTimeString();
+  renderHeader(pressureFallback.ok?pressureFallback.body:null, null);
+  updateLanes({});
+}
+
+/* ---------------- boot ---------------- */
+buildLanes();
+helmInitCollapse();
+winOptions($('win-global'), winState.global, 'Global processed-count window');
+$('win-global').addEventListener('change', ()=>{ winState.global=Number($('win-global').value); saveWinState(); });
+$('win-apply').addEventListener('click', ()=>{
+  const v=winState.global;
+  PRIORITIES.forEach(p=>{ winState.perCard[p]=v; $('win-'+p).value=String(v); });
+  saveWinState();
+  refreshCounts();
+});
+wireActivity();
+renderCounts();
+
+tick();
+setInterval(tick, 2500);
+refreshThermalGraph();
+setInterval(refreshThermalGraph, 2500);
+refreshCounts();
+refreshIsolation();
+setInterval(refreshIsolation, 5000);
+setInterval(()=>refreshCounts(), 60000);   // 60s count refresh — DOM-patching only, never re-renders lanes
+fetchActivity();
+
+/* ---- NULL-priority monitor (owner request 20260725) -----------------------
+   Reads null_events.json, written every 60s by helm-null-events.timer from
+   helm.route_events. Deliberately a sidecar, NOT a HELM endpoint: it must keep
+   reporting when HELM itself is degraded or mid-deploy, which is exactly when a
+   missing-gate regression matters. Never let it silently show stale data. */
+async function refreshNullPill(){
+  const pill=document.getElementById('nullPill'), txt=document.getElementById('nullPillText');
+  if(!pill||!txt) return;
+  try{
+    const r=await fetch('null_events.json?t='+Date.now(),{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const d=await r.json();
+    const cls=(d.status==='ok'||d.status==='warn'||d.status==='crit'||d.status==='idle')?d.status:'unknown';
+    pill.className='null-pill '+cls;
+    if(d.status==='error'){ txt.textContent='NULL EVENTS — monitor error'; pill.className='null-pill unknown'; }
+    else if(d.status==='idle'){ txt.textContent='NULL EVENTS 0 · no traffic'; }
+    else {
+      txt.textContent='NULL EVENTS '+d.null_priority+' / '+d.requests_total+
+                      ' · '+d.null_pct+'%'+(d.status==='ok'?' ✓':'');
+    }
+    const top=(d.by_caller&&d.by_caller.length)
+      ? d.by_caller.slice(0,4).map(c=>c.caller+' '+c.nulls+'/'+c.total).join(' · ') : 'none';
+    const emb=d.embed?(' | embed fail '+d.embed.fail_pct+'% ('+d.embed.failed+'/'+
+                       (d.embed.failed+d.embed.ok)+')'):'';
+    pill.title='Requests with NO resolved priority, last '+(d.window_minutes||60)+
+               'm.\nTop offenders: '+top+emb+
+               '\nGenerated '+(d.generated_at||'?')+'\nClick for raw JSON.';
+    /* Stale guard: the file is rewritten every 60s. If it stops, say so rather
+       than keep showing a comforting old number. */
+    if(d.generated_at){
+      const age=(Date.now()-Date.parse(d.generated_at))/1000;
+      if(age>300){ pill.className='null-pill unknown';
+                   txt.textContent='NULL EVENTS — stale ('+Math.round(age/60)+'m)'; }
+    }
+  }catch(e){
+    pill.className='null-pill unknown';
+    txt.textContent='NULL EVENTS — unavailable';
+    pill.title='Could not read null_events.json: '+e.message;
+  }
+}
+/* NULL EVENTS remains a header-only monitor. Its existing title and sidecar
+   semantics are intentionally preserved; v2.7 removes only the duplicate NULL lane. */
+refreshNullPill(); setInterval(refreshNullPill, 30000);
+</script>
+<script src="outbound-panel.js"></script>
+<script>try{OutboundPanel.mount(document.getElementById('outbound'),{mode:'detail'})}catch(e){}</script>
+</body></html>

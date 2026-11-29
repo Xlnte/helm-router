@@ -1,0 +1,308 @@
+# Helm v1.0 — GPU-aware inference routing for OpenClaw
+# Config file: /srv/helm/config/helm.conf  (INFRA-464, 20261019; was <old-home>/helm.conf)
+# Read by: helm-proxy-v2.py (HELM_CONF), scripts/helm-digest.sh. Hot-reload: GET /reload.
+# NO SECRETS IN THIS FILE: tokens live in <secrets-dir>/helm-proxy.env.
+GPU_THRESHOLD=50
+BLOCK_USERS=
+OLLAMA_HOST=127.0.0.1
+OLLAMA_PORT=11434
+PROXY_PORT=18790
+# OPENCLAW_CONFIG / LOG_PATH: RETIRED keys (INFRA-464). The original OpenClaw is
+# retired; HELM's log path is the unit's HELM_LOG env (/var/log/helm/route.jsonl).
+LOCAL_MODEL=ollama/huihui_ai/gemma-4-abliterated:e4b
+
+# ---- HELM-114: benchmark isolation mode (2026-09-05) ----
+# Runbook 20260905-helm-bench-isolation, docs/HELM-ISOLATION.md.
+# BENCH_MODE and HELM_BENCH_MAINTENANCE_ALLOW are RETIRED (HELM-99: BENCH_MODE
+# encoded intent as a measurement and leaked to paid cloud; the ALLOW gate
+# missed embeddings, 83% of traffic). A leftover key is ignored and logged
+# (helm_retired_key_ignored). Delete them from <old-home>/helm.conf on deploy.
+# NOTE: helm.conf is parsed as bare KEY=VALUE — an inline "# comment" after a
+# value becomes PART OF THE VALUE. Comments on their own line only.
+# Operator BASE mode: TRAFFIC (normal, default) or TESTING (bench + memory
+# only). OFF is API-ONLY (TTL-bounded hard stop incl. memory) and is REJECTED
+# here — a conf OFF would be an unbounded platform outage. Any typo => TRAFFIC.
+HELM_BENCHMARK_MODE=TRAFFIC
+# Master feature kill-switch (distinct from the mode). false => always TRAFFIC.
+HELM_ISOLATION_ENABLED=true
+# Extra exempt agent_id substrings, comma-separated (ADDED to the census-backed
+# never_cloud memory roster; can never drop the memory search service the way the old allowlist could):
+HELM_ISOLATION_EXTRA_EXEMPT=
+# Model/GPU sampling cadence while isolated (seconds):
+HELM_ISOLATION_SAMPLE_INTERVAL_S=10
+# TESTING TTL default / ceiling (seconds). Ceiling must exceed the longest
+# registered bench (full-v4 = 50,400 s); an over-ceiling request is CLAMPED + logged.
+HELM_ISOLATION_DEFAULT_TTL_S=21600
+HELM_ISOLATION_MAX_TTL_S=86400
+# OFF TTL: mandatory on the API call; the default is advertised to the CLI,
+# the ceiling REJECTS (400 ttl_exceeds_max) — never silently clamps.
+HELM_ISOLATION_OFF_DEFAULT_TTL_S=120
+HELM_ISOLATION_OFF_MAX_TTL_S=900
+# HELM-73 must not restart ollama mid-benchmark (detect + record only while TESTING):
+HELM_ISOLATION_SUPPRESS_H73_RESTART=true
+# Retry-After on a refusal when no better hint (ms); capped at the window's expiry:
+HELM_ISOLATION_DEFAULT_RETRY_AFTER_MS=120000
+# Contamination entries kept per run (first-of-kind never evicted):
+HELM_ISOLATION_CONTAMINATION_MAX=200
+# Alert (alertlib -> PRESI) on OFF entry/exit — memory down is an INCIDENT even when intended:
+HELM_ISOLATION_ALERT_ENABLED=true
+# telemetry/ingest.py: rows kept in helm.bench_runs (runaway fuse, 0 = never trim):
+HELM_BENCH_RUNS_KEEP=5000
+
+# HELM cloud-escape tunables (runbook 20260621-cloud-escape)
+WR_SPILL_THRESHOLD_S=180
+CLOUD_ESCAPE_APPROVAL_WINDOW_S=60
+
+# cloud-escape path B (20260621)
+# PRESI_BOT_TOKEN: MOVED (INFRA-464/INFRA-367) to <secrets-dir>/helm-proxy.env
+# as HELM_PRESI_BOT_TOKEN (env wins over this file in _presi_bot_token()). Never put it here.
+# PRESI_CHAT_ID: your Telegram group id for cloud-escape approvals and isolation alerts
+# (env HELM_PRESI_CHAT_ID wins). Empty = those notifications are logged and skipped.
+PRESI_CHAT_ID=
+# CLOUD_APPROVAL_DIR=<your approval dir>   # unset = proxy built-in /srv/helm/data/cloud-approvals
+#                                          # (env HELM_CLOUD_APPROVAL_DIR wins over this key)
+# HELM-64 P1 pressure visibility (2026-06-21)
+HELM_PRESSURE_ENABLED=true
+
+# ---- HELM-THERMAL: SoC thermal pressure input (2026-09-05) ----
+# Runbook 20260905-helm-thermal-admission-control. Max over
+# /sys/class/thermal/thermal_zone*/temp (NOT nvidia-smi, which reads ~14C cooler).
+# Three log-less hard power-offs followed >=87 min at 96-98C; EC trip is 104.8C.
+# Defaults shown; every key is optional and read per call (/reload applies).
+# NOTE: helm.conf is parsed as bare KEY=VALUE — an inline "# comment" after a
+# value becomes PART OF THE VALUE (a kill-switch would not kill). Comments on
+# their own line only.
+# Thermal zones v3 (decision 20260926, HELM-178, after a second crash): the operator's binding
+# table. v2 (88/91/94 entry, 86/89/90 exit) and v1 (92/94/96 + HYSTERESIS_C=2)
+# are SUPERSEDED. A live helm.conf carrying ANY thermal key OVERRIDES the code
+# defaults (the sampler's `thermal_config` line lists `overridden_keys`); the live
+# <old-home>/helm.conf carries none, so the values below are documentation only.
+# Signal kill-switch (state fold + limits):
+HELM_PRESSURE_THERMAL_ENABLED=true
+# Box-wide in-flight limit kill-switch (false => legacy per-model ceiling below):
+HELM_THERMAL_GLOBAL_ENABLED=true
+# Legacy per-model WaitingRoom ceiling kill-switch (only used when GLOBAL=false):
+HELM_THERMAL_CAP_ENABLED=true
+# Entry (>=):
+HELM_PRESSURE_THERMAL_YELLOW_C=87
+HELM_PRESSURE_THERMAL_ORANGE_C=90
+HELM_PRESSURE_THERMAL_RED_C=92.5
+# Leave (<), per zone; RED also needs the hold below. (HYSTERESIS_C is no longer read.)
+HELM_THERMAL_YELLOW_EXIT_C=85
+HELM_THERMAL_ORANGE_EXIT_C=88
+HELM_THERMAL_RED_EXIT_C=90
+HELM_THERMAL_RED_EXIT_HOLD_S=0
+# Request-path sysfs re-read interval (seconds):
+HELM_PRESSURE_THERMAL_TTL_S=2
+# Background sampler cadence per zone (seconds):
+HELM_THERMAL_SAMPLE_GREEN_S=10
+HELM_THERMAL_SAMPLE_YELLOW_S=4
+HELM_THERMAL_SAMPLE_ORANGE_S=1
+HELM_THERMAL_SAMPLE_RED_S=1
+HELM_THERMAL_SAMPLE_UNKNOWN_S=2
+# Box-wide Ollama jobs in flight (chat + generate + embed, every model):
+HELM_THERMAL_LIMIT_GREEN=4
+HELM_THERMAL_LIMIT_YELLOW=3
+HELM_THERMAL_LIMIT_ORANGE=1
+HELM_THERMAL_LIMIT_RED=0
+HELM_THERMAL_LIMIT_UNKNOWN=1
+# YELLOW and ORANGE: priorities >= LOW_PRIO_MIN (P5-P7; unset = P6) at most this many:
+HELM_THERMAL_YELLOW_LOW_PRIO_LIMIT=1
+HELM_THERMAL_ORANGE_LOW_PRIO_LIMIT=1
+HELM_THERMAL_LOW_PRIO_MIN=5
+# v3 "Record CPU% / RAM%": while ORANGE or RED every sampler tick emits a
+# thermal_sample event (cpu_pct from /proc/stat delta, ram_pct from /proc/meminfo).
+# The sampler reads cpu/ram in every zone for /v1/pressure cpu_pct/ram_pct (status
+# page header); false stops both the reads and the event.
+HELM_THERMAL_SAMPLE_EVENT_ENABLED=true
+# Bounded wait for a box-wide slot, then 503 THERMAL_HOLD (seconds):
+HELM_THERMAL_HOLD_TIMEOUT_S=120
+HELM_THERMAL_HOLD_TIMEOUT_MEMORY_S=60
+# LEGACY per-model cap at ORANGE / RED (only when GLOBAL=false):
+HELM_THERMAL_ORANGE_CAP=3
+HELM_THERMAL_RED_CAP=2
+# RED policy (decision 2026-09-05): at thermal RED a WaitingRoom timeout returns a
+# terminal 429 instead of fail-opening past the ceiling, for every caller
+# except the memory system (never_cloud roster in helm-priorities.yaml).
+HELM_THERMAL_DEFER_ENABLED=true
+# Extra memory-critical agent_id substrings, comma-separated (ADDED to the roster):
+HELM_THERMAL_MEMORY_CALLERS=
+
+# ---- HELM-215 (2026-10-09): the crawler-specific admission REMOVED ----
+# HELM_TECHWATCH_* keys are obsolete and ignored (logged once as helm_conf_obsolete_keys).
+# Every caller is scheduled by heat zone + priority only.
+# Retry-After fallback for 429 deferrals when the state has no retry_after_ms (ms).
+HELM_DEFER_DEFAULT_RETRY_AFTER_MS=120000
+GPU_THRESHOLD=95
+# HELM-320 public default: cloud OFF. Set true only after per-app llm_access in helm-apps.yaml
+# and spark_only: false in helm-routes.yaml (block-wins stack: any one of them alone changes nothing).
+CLOUD_MASTER=false
+
+# 20260726: matched to OLLAMA_NUM_PARALLEL=4. These two are a PAIR and must move together.
+# Previously cap=6 admitted six requests into a backend serving ONE at a time, so five
+# sat in ollama's invisible internal queue -- HELM reported "waiting: 0" while ollama was
+# 5 deep. That queue wait was recorded as latency (median 52.9s vs ollama's own 0.6s
+# inference) and past the admit timeout surfaced as bogus 502 ollama_unreachable.
+# At cap=4 the queue lives in HELM's WaitingRoom instead, where it is PRIORITY-ORDERED --
+# which is the entire point of having HELM in front of ollama.
+WAITING_ROOM_CAP=4
+HELM73_RESTART_ENABLED=false
+
+# ---- HELM-266 (v2.26, 20261021): contiguous-memory gate for COLD model loads ----
+# On GB10 unified memory a CUDA context needs physically contiguous RAM (order>=9 blocks in
+# /proc/buddyinfo Normal). Cold loads crash in ggml_cuda_init when there are none, with
+# 20-70 GB "available". HELM now checks supply before every cold load on every Ollama
+# instance (main, tiny pool, embed pool), serialises cold loads box-wide, asks the kernel to
+# compact when short (root helper helm-compact-memory in the helper directory the installer chose, --sbin-dir, default /usr/local/sbin, via sudoers; the unit pins HELM_SBIN_DIR), waits
+# bounded, else answers 503 HELM_CONTIG_DEFER (error_id HELM-MEM-CONTIG-SHORT) with
+# Retry-After. Warm requests are never delayed. Defaults shown; uncomment to override
+# (hot-reload via /reload). HELM_CONTIG_NEED_MB is CALIBRATED from `contig_gate` /
+# `contig_load_done` events in route.jsonl — see runbook 20261021-helm-266-contig-gate.
+#HELM_CONTIG_ENABLED=true
+#HELM_CONTIG_MIN_ORDER=9
+#HELM_CONTIG_NEED_MB=64
+#HELM_CONTIG_WAIT_S=45
+#HELM_CONTIG_POLL_S=2
+#HELM_CONTIG_COMPACT_ENABLED=true
+#HELM_CONTIG_COMPACT_CMD=sudo -n <sbin-dir>/helm-compact-memory   # default follows HELM_SBIN_DIR
+#HELM_CONTIG_COMPACT_TIMEOUT_S=60
+#HELM_CONTIG_COMPACT_MIN_INTERVAL_S=30
+#HELM_CONTIG_LOAD_TTL_S=120
+#HELM_CONTIG_LOCK_WAIT_S=180
+#HELM_CONTIG_QUEUE_MAX=16
+#HELM_CONTIG_RETRY_AFTER_S=30
+#HELM_CONTIG_PS_TTL_S=2
+#HELM_CONTIG_ALERT_ENABLED=true
+#HELM_CONTIG_ALERT_COOLDOWN_S=1800
+# ---- HELM-266 v2.27 recalibration (20261021 22:xx) ----
+# The order>=9 count does NOT predict the driver's allocation (the kernel compacts inside it:
+# 13/13 isolated loads 20261020-21 succeeded at order>=9 == 0; only retry storms fail), and the
+# DMA zone's blocks sit behind lowmem_reserve. So: supply is telemetry + the compaction trigger,
+# the gate compacts when short and ADMITS the single serialised attempt (action admit_short).
+# A FAILED admitted cold load (Ollama 5xx except 503, or exception) opens a box-wide backoff:
+# cold loads get 503 reason=load_failed_backoff with Retry-After = remaining; doubles per
+# consecutive failure up to the cap; only a 2xx resets it (4xx / 503 busy are neutral); the next
+# admit forces a compaction; 3+ consecutive failures page (ALERT_COOLDOWN_S).
+# HELM_CONTIG_ADMIT_SHORT=false + HELM_CONTIG_FAIL_BACKOFF_S=0 restores v2.26 exactly
+# (ADMIT_SHORT=false alone = v2.26 refusals WITH the failure breaker).
+#HELM_CONTIG_ADMIT_SHORT=true
+#HELM_CONTIG_FAIL_BACKOFF_S=30
+#HELM_CONTIG_FAIL_BACKOFF_MAX_S=300
+# v3.1 HELM-314: supply 0 is the case the compaction interval must not skip (costs ~16 ms when nothing moves).
+#HELM_CONTIG_ZERO_SUPPLY_COMPACT=true    # false = v3.0
+# Optional bounded supply wait before an admit_short (supply does not predict the kernel line; trial lever).
+#HELM_CONTIG_SHORT_WAIT_S=0              # 0 = off; capped at 30
+#HELM_CONTIG_SHORT_WAIT_MIN_PRIO=5       # applies to P5-P7 only; P1-P4 never wait
+
+# ---- HELM-292 (v2.31, 20261029): memory OOM set. All keys hot-reload via GET /reload. Defaults in _MEMFIT_DEFAULTS /
+# _MEMRELIEF_DEFAULTS; set a key here only to change it. Shown with the shipped defaults. ----
+# HELM_MEMFIT_RESERVE_GB=10               # was 6
+# HELM_MEMFIT_SWAP_FLOOR_GB=1.0           # swap_low gate: SwapFree below this AND
+# HELM_MEMFIT_SWAP_HEADROOM_GB=5.0        #   MemAvailable - need below this => 503 HELM_MEMFIT_DEFER (gate swap_low)
+# HELM_MEMFIT_PSI_SOME_PCT=20.0           # psi_high gate: /proc/pressure/memory some avg10
+# HELM_MEMFIT_PSI_FULL_PCT=5.0            #   or full avg10
+# HELM_MEMFIT_KV_FALLBACK_PCT=60 / HELM_MEMFIT_KV_FALLBACK_CAP_GB=12   # KV estimate when geometry is unreadable
+# HELM_MEMFIT_CTX_TOTAL=ollama=65536,tiny=98304,embed=8192            # per-layer total KV context
+# HELM_MEMFIT_LAYER_BUDGET_GB=tiny=14,embed=20                         # per POOL layer budget (main = eviction)
+# HELM_MEMFIT_POOL_GATE_ENABLED=true
+# HELM_MEMFIT_RELIEF_LARGE_GB=8           # while 3b relief holds, cold loads at/above this are deferred. v3.2 (HELM-293): also the size above which a memory-roster caller's cold load WAITS on swap_low. Live: 12 (HELM-296, operator hand edit)
+# HELM_MEMFIT_NOTE_USE_ON_DONE=true        # v3.2 (HELM-308 b): a 2xx generation restarts the model's idle clock; false = admission-time only
+# Measured KV overrides for models whose geometry Ollama omits (live helm.conf carries this line):
+# HELM_MEMFIT_KV_OVERRIDE_GB=huihui_ai/qwen3.6-abliterated:35b=3,hf.co/unsloth/nvidia-nemotron-3.5-lightning-30b-a3b-gguf:ud-q4_k_m=1,gemma4-31b-it-ud-q4kxl-text=12
+# HELM_MEMRELIEF_ENABLED=true             # 3b automatic relief (unload idle unprotected models past the danger line)
+# HELM_MEMRELIEF_SWAP_FLOOR_GB=1.0 / HELM_MEMRELIEF_PSI_SOME_PCT=10 / HELM_MEMRELIEF_MEMAVAIL_FLOOR_GB=8
+# HELM_MEMRELIEF_SUSTAIN_S=20 / HELM_MEMRELIEF_COOLDOWN_S=30 / HELM_MEMRELIEF_IDLE_S=30
+# HELM_MEMRELIEF_EXIT_SWAP_GB=3.0 / HELM_MEMRELIEF_EXIT_PSI_PCT=5 / HELM_MEMRELIEF_EXIT_SUSTAIN_S=60
+# v2.32 (review FN-1/FN-2): the hold also ends when PSI some < EXIT_PSI_PCT and MemAvailable >= this
+# (swap stays full for days after pressure ends), and ends after HOLD_MAX_S of continuous calm inside the hold
+# (danger restarts the clock; 0 = no bound). Relief runs on its own thread every INTERVAL_S, not on the thermal sampler.
+# HELM_MEMRELIEF_EXIT_MEMAVAIL_GB=16 / HELM_MEMRELIEF_HOLD_MAX_S=900 / HELM_MEMRELIEF_INTERVAL_S=1
+# HELM_MEMRELIEF_MAX_PER_EPISODE=6
+# HELM_MEMRELIEF_PSI_FULL_PCT=30 / HELM_MEMRELIEF_MEMAVAIL_HARD_GB=4   # HELM-306 hard line: danger even with swap free (101 / 0 = off)
+# HELM_MEMRELIEF_TELEGRAM=false           # optional FYI to the PRESI group after an unload
+
+# ---- v2.33 HELM-307 residency reconciler (thread helm-residency; all hot via /reload) ----
+# HELM_RESIDENCY_ENABLED=true             # kill switch: false = tick returns 'disabled', no I/O
+# HELM_RESIDENCY_ENFORCE=false            # DRY-RUN default (logs residency_would_unload); true = send keep_alive:0
+# HELM_RESIDENCY_INTERVAL_S=60
+# HELM_RESIDENCY_IDLE_S=ollama=600,embed=1800            # per-layer idle budget for on-demand models (tiny: never touched)
+# HELM_RESIDENCY_IDLE_OVERRIDE_S=hf.co/unsloth/nvidia-nemotron-3.5-bolt-e4b-gguf:ud-q8_k_xl=900   # per model key, lower-case
+# HELM_RESIDENCY_MAX_UNLOADS_PER_TICK=2   # largest first
+# HELM_RESIDENCY_RELIEF_GRACE_S=60        # skip while memrelief holds / acted this recently
+# HELM_RESIDENCY_KNOWN_GPU_PROCS=llama-server,ollama   # default; add the path of any other GPU tenant, e.g. ,/opt/example-stt/. Others => HELM-RESIDENCY-FOREIGN-GPU (report only)
+# HELM_RESIDENCY_TELEGRAM=false
+# Per-model keep-alive sent by HELM lives in helm-routes.yaml: residency.on_demand_keep_alive {default, models}.
+
+# ---- v3.0 (Release 2, 20261030): channels, lounges/deadlines, checked bags, memfit layer sum, sampling.
+# Precedence env > helm.conf > default. Every key is hot via GET /reload EXCEPT HELM_LOUNGE_PG_URL (process env,
+# read once at start). Shown with the shipped defaults; set a key only to change it. Kill switches are marked. ----
+# HELM_CHANNELS_CHAT_ENABLED=true         # KILL SWITCH: false = chat tiers ignore `channels:` (no entry = today's caps: tiny 6, main 4)
+# HELM_MEMFIT_LAYER_SUM_INSTANCES=true    # HELM-295 KILL SWITCH: false = v2.33 per-instance layer budget (embed layer = 4 processes)
+# HELM_MEMFIT_PS_FAIL_TTL_S=2.0           # HELM-274: a FAILED /api/ps read is cached this long, one probe per window per dead instance
+# HELM_CONTIG_PS_FAIL_TTL_S=2.0           # HELM-274: the same for the contiguous-memory gate
+# HELM_NUM_CTX_PIN=false                  # HELM-288: pin num_ctx for main tiers (a tier with base_url is pinned by default; per-tier num_ctx_pin overrides)
+# HELM_THERMAL_GREEN_LOW_PRIO_LIMIT=3     # operator review A: P5-P7 take at most 3 of the 4 main slots in GREEN. KILL SWITCH: empty value = no sub-limit
+# --- lounges and deadlines (in-memory half) ---
+# HELM_LOUNGE_ENABLED=true                # deadlines, lounge states, telemetry, /v1/lounges (false = v2.33 call shapes)
+# HELM_LOUNGE_DEFAULT_DEADLINE_S=900      # default wait bound for non-memory live passengers (header > body > this); 0/empty = none
+# HELM_LOUNGE_MEMORY_DEADLINE_S=0         # memory callers (the memory service, the memory v2 service, the knowledge index, the memory augment service, the memory search service, ...): no default deadline
+# HELM_LOUNGE_MEMFIT_HOLD_ENABLED=true    # KILL SWITCH: false = today's immediate 503 on a memfit/contig defer (no hold)
+# HELM_LOUNGE_HOLD_IMPLICIT_MAX_S=120     # cap on a hold under the DEFAULT deadline; ends in today's 503 + held_ms
+# HELM_DEADLINE_REFUSE_ENABLED=false      # HELM-362 KILL SWITCH: true = 503 HELM_DEADLINE_UNATTAINABLE when the measured wait exceeds the deadline; false = v3.5 behaviour
+# HELM_DEADLINE_REFUSE_MARGIN=1.0         # HELM-362: multiplier on the estimate before comparing it to the time left
+# HELM_DEADLINE_REFUSE_MIN_SAMPLES=5      # HELM-362: service-time samples a scope needs before it may refuse
+# HELM_DEADLINE_SERVICE_EWMA_ALPHA=0.2    # HELM-362: EWMA weight of the newest service time
+# HELM_LOUNGE_HOLD_STRICT=false           # true = a lower held passenger never loads while a better one on the layer waits for memory
+# HELM_LOUNGE_HOLD_TICK_S=5               # hold pass tick (also the dead-hold-thread self-check period)
+# HELM_LOUNGE_HOLD_UNATTAINABLE_ALARM_S=600   # an attainable=false hold older than this raises the HELM-73 alarm
+# HELM_LOUNGE_HOLD_RELEASE_GRACE_S=60     # a passenger the hold pass released keeps its memory claim (newcomers yield) until its re-entry memfit returns, at most this long
+# --- lounge database (Postgres helm.lounge_*; OFF at the R2 restart, flip by /reload >= 24 h later) ---
+# HELM_LOUNGE_DB_ENABLED=false            # writer thread + table. Needs HELM_LOUNGE_PG_URL in the PROCESS environment
+# HELM_LOUNGE_PG_URL=                     # NOT a helm.conf key: process env only, set in <secrets-dir>/helm-proxy.env
+#                                         #   (role helm_lounge, connect_timeout=2, application_name=helm-lounge). Never put the value here.
+# HELM_LOUNGE_SPOOL_PATH=/var/log/helm/lounge-spool.jsonl   # JSONL spool while Postgres is down (mode 0600: it holds bag prompts)
+# HELM_LOUNGE_SPOOL_MAX_MB=256            # past this, live ops drop (counted); bag ops still spool
+# HELM_LOUNGE_QUEUE_MAX=20000             # writer queue; full = live ops drop (counted), a request never blocks
+# HELM_LOUNGE_BATCH_MS=200                # writer batch interval
+# HELM_LOUNGE_RETENTION_DAYS=90           # live rows
+# HELM_BAGS_RETENTION_DAYS=30             # finished bags (operator review D)
+# --- checked bags (/v1/bags; OFF at the R2 restart, needs the DB flag too) ---
+# HELM_BAGS_ENABLED=false                 # false (or DB flag off) = 503 HELM_BAGS_DISABLED reason flag_off|db_off
+# HELM_BAGS_MAX_INFLIGHT=32               # bag threads boarding at once
+# HELM_BAGS_MAX_ATTEMPTS=3                # restart re-queues above this park the bag (HELM-BAG-PARKED, left_reason max_attempts)
+# HELM_BAGS_MAX_RETRIES=30                # retry outcomes (no deadline: 429/5xx/permanent 503) before the bag parks (left_reason max_retries); in-memory count, a restart resets it
+# HELM_BAGS_P7_IDLE_ONLY=true             # I8: a P7 bag boards only on an idle ThermalGate
+# HELM_BAGS_P7_IDLE_CONCURRENCY=1         # ... at most this many P7 bags in flight
+# HELM_BAGS_CALLBACK_ALLOW=               # exact host:port pairs a callback_url may use; empty = poll only
+# HELM_PROXY_PORT=18790                   # env (else helm.conf PROXY_PORT): HELM's own listen port, refused as a callback target even if listed
+# Sampling and per-tier defaults (HELM-240 follow-up) live in helm-routes.yaml (tier `options:`), not here.
+# HELM_CLOUD_WEB_SEARCH_NO_FALLBACK=true  # HELM-357 kill switch; false restores the pre-3.5 local fallback for helm/cloud + web_search
+
+# ---- v3.7 (HELM-365): Outbound (OLB) panel. Read by status/outbound_snapshot.py, NOT by the proxy.
+# Precedence env > helm.conf > default. The DSN is NOT a helm.conf key: env HELM_OUTBOUND_RO_DSN only,
+# from EnvironmentFile=<secrets-dir>/helm-outbound.env (role helm_outbound_ro). Never put the value here.
+# HELM_OUTBOUND_PANEL_ENABLED=false       # KILL SWITCH: false = snapshot writes {"enabled":false}, no psycopg2 import, no DB connection
+
+# ---- v3.8 (HELM-361): MiniMax Token Plan quota breaker. env > helm.conf > default; all hot via GET /reload.
+# HELM_CLOUD_QUOTA_MODE=off               # KILL SWITCH / mode: off = byte-identical to 3.7 | shadow = decide + log cloud_quota_shadow, forward as today | breaker = refuse while the plan is spent | pace = breaker + spread spend over the window
+# HELM_CLOUD_QUOTA_OPEN_AFTER=3           # consecutive Token Plan 429s that open the breaker
+# HELM_CLOUD_QUOTA_WINDOW_S=18000         # plan window (5 h)
+# HELM_CLOUD_QUOTA_BOUNDARY_GRACE_S=30    # added to the next UTC hour boundary when no better reset estimate exists
+# HELM_CLOUD_QUOTA_PROBE_INTERVAL_S=300   # min seconds between probes while open (<= 12 upstream calls/h)
+# HELM_CLOUD_QUOTA_MIN_RETRY_S=15         # clamp on every Retry-After HELM emits
+# HELM_CLOUD_QUOTA_MAX_RETRY_S=3600
+# HELM_CLOUD_QUOTA_WINDOW_TOKENS=         # operator-pinned per-window budget in HELM units (prompt+completion tokens); unset = learned
+# HELM_CLOUD_QUOTA_BUDGET_SAFETY=0.95     # multiplier on the learned budget
+# HELM_CLOUD_QUOTA_RESERVE=0.20           # pace: share of the window held for priority <= RESERVE_MAX_PRIORITY
+# HELM_CLOUD_QUOTA_RESERVE_MAX_PRIORITY=4
+# HELM_CLOUD_QUOTA_RELEASE_AT=0.80        # pace: fraction of the window elapsed when the reserve is released to everyone
+# HELM_CLOUD_QUOTA_AVG_CALL_TOKENS=2000   # pace: seed for the per-call token EWMA
+
+# ---- Deployment-specific keys (HELM-408). Each default is generic; a deployment lists its own ids. ----
+# HELM_CLOUD_MEMORY_FLOOR=memory,embed          # ids (substrings) that never reach the cloud lane; "embed" keeps embeddings local
+# HELM_CLOUD_SOVEREIGNTY_BLOCK=memory           # ids (substrings) that never egress to cloud under any flag
+# HELM_PINNED_LOCAL_TOKENS=                     # ids (substrings) pinned local in code, even if routes/census are lost; empty by default
+# HELM_ISOLATION_KNOWN_GPU_TENANTS=helm-hf-worker   # GPU tenants HELM does not route (substrings of the nvidia-smi process name)
+# HELM_ALERTLIB_PATH=                           # directory holding the optional `alertlib` module (env, helm.conf); unset = normal import path
+# HELM_MEMORY_ROSTER_FALLBACK=                  # 3 to 8 ids used when the generated memory_roster is under strength; default = the seven example-memory ids
+# HELM_UNTAGGED_V1_IDENTITY=                    # census id for untagged /v1 chat + nomic /v1 embeds (the box's memory client); empty = legacy / embed

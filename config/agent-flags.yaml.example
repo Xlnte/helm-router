@@ -1,0 +1,22 @@
+# HELM agent classification flags.
+# Authoritative for HELM forced-model scope matching (and any future flag-driven routing).
+# Do NOT use naming conventions (e.g. a "vp-*" prefix) for routing — flags only.
+# This file lives next to helm-routes.yaml because HELM owns it; it is intentionally
+# decoupled from any application's persona or prompt files so those can change without
+# perturbing routing.
+#
+# Schema:
+#   agents:
+#     <agent_id>: { is_vp: <bool> }
+#
+# Default for any unlisted agent_id: is_vp = false.
+
+agents:
+  # Callers that are NOT in scope for forced-model
+  main:                { is_vp: false }
+  observer-bot:        { is_vp: false }
+  helm-warm:           { is_vp: false }
+
+  # Example agents that ARE in scope for forced-model (flag is is_vp; the ids are yours)
+  example-agent-a:     { is_vp: true }
+  example-agent-b:     { is_vp: true }

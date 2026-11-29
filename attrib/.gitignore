@@ -1,0 +1,6 @@
+# runtime data — never commit (28MB+ live sqlite + jsonl logs)
+attrib.db
+attrib.db-shm
+attrib.db-wal
+logs/
+__pycache__/

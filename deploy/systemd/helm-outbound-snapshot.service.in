@@ -1,0 +1,14 @@
+[Unit]
+Description=HELM Outbound panel snapshot (read-only SELECT -> status/outbound.json)
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+# Runs as the service user; its interpreter needs psycopg2 and yaml (install them for @PYTHON@).
+User=@USER@
+# DSN for the SELECT-only role helm_outbound_ro (HELM_OUTBOUND_RO_DSN). Leading '-' = file may be absent (flag off needs none).
+EnvironmentFile=-@ENV_FILE@
+Environment=HELM_CONF=@CONFIG_DIR@/helm.conf
+ExecStart=@PYTHON@ @PREFIX@/status/outbound_snapshot.py
+Nice=10
+TimeoutStartSec=20s

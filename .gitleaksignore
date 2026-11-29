@@ -1,0 +1,2 @@
+# Deliberate public test fixture: the B0 secret-pattern rule needs a key-shaped string (0123456789abcdef...).
+tests/test_helm207_b0.py:generic-api-key:39

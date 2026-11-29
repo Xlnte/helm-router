@@ -1,0 +1,12 @@
+#!/bin/sh
+# HELM-266 (20261021): the ONE privileged write HELM may ask for.
+# Asks the kernel to compact free memory so physically contiguous blocks (order >= 9,
+# 2 MB+) exist for the NVIDIA driver's CUDA-context buffers on GB10 unified memory.
+# Equivalent to `sysctl vm.compact_memory=1`, which operator ran by hand 20261021 13:29 and
+# 14:18 to let cold model loads succeed. Synchronous: returns when compaction finishes.
+# Install: root:root 0755 at /usr/local/sbin/helm-compact-memory, granted to the service user by
+# /etc/sudoers.d/helm-compact (NOPASSWD, this path only, no arguments).
+# Takes no arguments on purpose: there is nothing to parameterise, so nothing to abuse.
+set -eu
+[ "$#" -eq 0 ] || { echo "helm-compact-memory: takes no arguments" >&2; exit 64; }
+echo 1 > /proc/sys/vm/compact_memory

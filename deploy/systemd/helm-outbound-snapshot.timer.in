@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the HELM Outbound panel snapshot every 30 s (ship disabled; enable only after the flag is on)
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+Unit=helm-outbound-snapshot.service
+
+[Install]
+WantedBy=timers.target

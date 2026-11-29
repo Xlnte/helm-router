@@ -1,0 +1,142 @@
+# helm_priorities_overlay.yaml — the HAND-EDITABLE half of helm-priorities.yaml
+# (HELM-90, runbook 20260821-helm90-priorities-sync).
+#
+# helm_priorities_sync.py merges the census table (SoT for per-system priority and
+# never_cloud) with this file to regenerate $HELM_CONFIG_DIR/helm-priorities.yaml.
+# Edit THIS file (or the census), never the generated one. After editing, run:
+#   sudo python3 \
+#     /srv/helm/telemetry/helm_priorities_sync.py            # preview diff
+#   ... --apply --reload                                              # apply
+#
+# Sections:
+#   _default          fallback priority when no key matches
+#   aliases           caller-vocabulary tokens that are NOT census systems
+#   extra_map         map entries for callers with NO census row (census gaps —
+#                     right long-term fix is a census row; census wins on conflict)
+#   comments          {key: [lines]} emitted verbatim above the entry in the
+#                     generated file — documented operational decisions survive
+#                     mechanical regeneration
+#   extra_never_cloud never_cloud tokens with no census row
+#   memory_roster     the memory-critical roster (ST-004 D2) — 3..8 never_cloud tokens
+
+_default: 6
+
+# Carried forward 20260821 from the hand-maintained helm-priorities.yaml
+# (values unchanged). These are caller shorthands HELM sees in the wild, not
+# census system_keys.
+aliases:
+  crm: 3
+  dispatcher: 2
+  example-platform: 4
+  main: 4
+  president: 2
+  # ST-004 D2 (HELM-144): the live file has carried example-memory-index: 2 since 20260904 MEMSYSTEM;
+  # the overlay said 3, so the first apply would have demoted interactive the knowledge index.
+  example-memory-index: 2
+
+# HELM-90 census gaps (20260821): these callers exist in the live map but have
+# NO the census table row. Kept here so the first mechanical sync does not regress
+# their routing. Follow-up: add census rows (example-intake P3; example-research-loop P5),
+# then these entries are ignored (census wins) and can be deleted.
+extra_map:
+  example-memory-v2-import: 5
+  benchmark-runner: 6
+  example-anchor: 6
+  example-reanchor: 6
+  example-intake: 3
+  example-research-loop: 5
+  # HELM-290 (20261030, YKP-25 F5): YouTube knowledge embed callers. Writers already send priority 5
+  # in the body; these entries make /rationale and the map agree. Readers are interactive -> P3 (as crm).
+  example-video-ingest: 5
+  example-video-reembed: 5
+  example-video-calib: 5
+  example-video-query: 3
+  crm-video-search: 3
+
+comments:
+  example-memory-v2-import:
+    - '20260922 operator: raised P6 -> P5 for the live data conversion. the operator: "make it run'
+    - '1/3rd as fast for 3x the hours ... they should run HELM:P5". Still far behind'
+    - 'memory (P2), which must never be starved by a bulk import.'
+    - '20260920 operator (MEMSYS2-8): the memory v2 service bulk import/ingest connectors (agent_id'
+    - 'example-memory-v2-import-<lane>). Runs behind all interactive and'
+    - 'memory traffic. EXPLICIT on purpose: when example-memory-v2 gets a census row at P2 the'
+    - 'substring "example-memory-v2" would otherwise lift bulk import to P2; the longer key wins.'
+    - 'Importers must NOT send an explicit priority (explicit beats this map).'
+  benchmark-runner:
+    - '20260922: benchmark runner (09_memory_v2_runner). Bulk offline scoring -> P6.'
+  example-anchor:
+    - '20260922: benchmark question repair agents (example-anchor, example-reanchor-*).'
+    - 'On 20260922 these were unmapped and their volume (11,519 calls) starved live'
+    - 'memory: 3 memory_search calls failed 503 (helm_embed TimeoutError). P6.'
+  example-reanchor:
+    - '20260922: see example-anchor.'
+  embed:
+    - '20260725 operator embeddings-priority-gate: generic/untagged embed caller identity'
+    - '(_handle_embeddings defaults agent_id to "embed") = memory-adjacent -> P2.'
+  example-crawler:
+    - '20260725 operator embeddings-priority-gate: example-crawler 5 -> 3 (owner-specified).'
+    - 'CAVEAT (flagged to the operator): P3 puts bulk scraping one step below memory and level'
+    - 'with the knowledge index. If embeddings start competing again, THIS is the first knob to drop:'
+    - '20260725: briefly set to 3 at owner request, then reverted to 5 the same day —'
+    - 'bulk scraping should never sit one step below the memory system. Owner: "make it P5 always".'
+  example-intake:
+    - '20260801 WS2 log-id fix: example-intake chat previously misidentified itself as'
+    - '"example-memory" (P2). Correct identity gets P3 (interactive the intake app; level with'
+    - 'example-memory-index/example-memory-augment/example-memory-search/crm). NOT memory-critical — do not put back at P2.'
+  example-research-loop:
+    - '20260815 the research app vocabulary research loop (the advisory agents). P5 = background,'
+    - 'yields to memory/production/interactive. NOTE 20260821 (HELM-90): the'
+    - 'original comment claimed this was mirrored into the census table — it was NOT'
+    - '(only "example-research" has a row); carried via overlay until a census row exists.'
+  example-crawler-legacy:
+    - '20260725: substring-catches example-crawler-legacy-stage-a/b (owner: example-crawler-legacy family P4-P5)'
+  example-crawler-legacy-stage-b:
+    - '20260725: explicit (exact match beats substring)'
+  example-memory-index-canon:
+    - '20260725: explicit (was implicit via alias "example-memory-index": 3)'
+
+# HELM-148 fix round 20260913 (the operator decision under blank check, reversible):
+# benchmark identities never leave Spark. "helm_bench" also has a census row
+# (the census never_cloud flag is the long-term SoT); "helm-bench" has none.
+extra_never_cloud:
+  - helm-bench
+  - helm_bench
+  # ST-004 D2: alias token with no census row (census has example-memory-index-access / example-memory-index-canon);
+  # the live file has carried it in never_cloud since 20260904 — without this line the
+  # sync would REMOVE it, and every memory_roster token must be never_cloud (review F-05).
+  - example-memory-index
+
+# ST-004 D2 (review F-02, brief §5.2): the memory-critical roster HELM uses for
+# thermal-RED exemption, benchmark-isolation exemption and WaitingRoom lane aging.
+# DECOUPLED from never_cloud (which grows to ~33 census flags after the apply).
+# Bounds 3..8 (the sync refuses --apply outside them or when this key is absent);
+# every token must also be never_cloud. HELM matches forward substrings, so the
+# ST-004 identities example-memory-core-search/-embed/-stm/-semantic and example-memory-index-access/
+# example-memory-index-canon/example-memory-index-embed are covered by these six. Long-term SoT: a census
+# memory_critical column (does not exist today; the knowledge index-lane schema change to file).
+memory_roster:
+  - example-memory
+  - example-memory-search
+  - example-memory-augment
+  - example-memory-index
+  - example-memory-chain
+  - example-memory-bridge
+  # HELM-275 (D-2, default applied 20261101 pending the operator): the memory v2 service bulk importers (example-memory-v2-import-*) are memory-critical;
+  # census row 'example-memory-v2' is never_cloud/cloud_policy never. 7 tokens (bounds 3..8).
+  - example-memory-v2
+
+# HELM-201 (20261006): non-census identities that must never reach the MiniMax lane.
+# "example-memory-index" is a memory_roster token with no the census table row (see extra_map); memory never goes to cloud.
+extra_cloud_policy:
+  # HELM-207 (v3.2): the MiniMax lane is opt-in; these non-census callers keep it (opt-in rows match exact or <token>-/<token>_ prefix).
+  example-cloud-test: shared:minimax          # the operator live M3 protocol test
+  example-crawler-legacy-frontier: shared:minimax # the intake app x the crawler frontier search
+  example-graph: shared:minimax
+  example-memory-index: never
+  # HELM-290: YouTube knowledge store callers never reach the MiniMax lane (example-memory-index-embed is never too).
+  example-video-ingest: never
+  example-video-reembed: never
+  example-video-calib: never
+  example-video-query: never
+  crm-video-search: never

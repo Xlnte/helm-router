@@ -1,0 +1,19 @@
+[Unit]
+Description=Nightly HELM status digest to President TG group
+After=network-online.target helm-proxy.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@PREFIX@/scripts/helm-digest.sh
+User=@USER@
+Environment=HELM_CONFIG_DIR=@CONFIG_DIR@
+Environment=HELM_HOME=@PREFIX@
+Environment=HELM_LOG=@LOG_DIR@/route.jsonl
+# HELM_PRESIDENT_TG_CHAT_ID + the bot token come from the secrets env file (HELM-320).
+EnvironmentFile=-@ENV_FILE@
+Nice=5
+TimeoutStartSec=120s
+
+[Install]
+WantedBy=multi-user.target

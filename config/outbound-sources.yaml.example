@@ -1,0 +1,9 @@
+# HELM Outbound panel sources (HELM-365). One entry per outbound client; the view must
+# follow the column contract in sql/004_outbound_view.sql.
+# A new client = one entry here + one view with the same columns. No HELM code change.
+sources:
+  - client: example-graph
+    view: example_graph.v_outbound_latest
+    label: "Example OLB"
+    stale_after_s: 180      # 3 x the 60 s OLB write interval
+    idle_after_s: 1800

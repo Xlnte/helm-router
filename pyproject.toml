@@ -1,0 +1,41 @@
+# HELM-320 (4.0 packaging). HELM is a service, not a library: this file exists for
+# `pip install -e .[db,telemetry]` (dependencies) and for pytest/ruff configuration.
+# No wheel is published. The runtime entrypoint is still helm-proxy-v2.py (Phase B: python -m helm).
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "helm"
+dynamic = ["version"]
+description = "HELM: priority-ordered LLM routing proxy for local Ollama with cloud escape, thermal and memory admission"
+license = "Apache-2.0"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["pyyaml>=6"]
+
+[project.optional-dependencies]
+db = ["psycopg2-binary>=2.9"]          # lounge/bags Postgres writer (off by default)
+telemetry = ["requests>=2.31"]         # telemetry/ ingest (Spark-specific, see docs)
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[tool.setuptools]
+py-modules = []
+packages = []
+
+[tool.setuptools.dynamic]
+version = { file = "VERSION" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "telemetry/tests"]
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["_work_", "data", "*.bak-*"]
+
+[tool.ruff.lint]
+# The platform's silent-failure detector set (bare/blind excepts, try-except-pass/continue).
+# `make lint` reports; it is not yet a gate on the monolith.
+select = ["S110", "S112", "E722", "BLE001"]

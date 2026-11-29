@@ -1,0 +1,28 @@
+# HELM model price map — Stage-1 (spec 2026-07-18_helm-cloud-cascade v1,
+# Stage-1 additions 20260718). Loaded by helm-proxy-v2 reload_config() into
+# _prices (hot-reloads via SIGHUP / GET /reload). Path override: HELM_MODEL_PRICES.
+#
+# SEMANTICS
+#   - Values are OUTPUT $/MTok (dollars per million completion tokens),
+#     OpenRouter list pricing. Used by:
+#       * filter_tiers_by_price  — max_price_per_mtok per-run cap
+#       * budget_gates_tier / estimate_paid_cost_usd — max_cost_usd run ceiling
+#   - Seed rule "all *:free = 0.0": any model id ending in ":free" resolves to
+#     0.0 even when not listed here (_model_price suffix rule). Explicit
+#     entries below override the suffix rule.
+#   - FAIL CLOSED: a model NOT resolvable here while a cap/ceiling is set is
+#     treated as ABOVE the cap => its tier is dropped/skipped. So paid models
+#     MUST be listed before they can be used under a max_cost_usd ceiling.
+#   - Local (ollama) tiers are $0 by definition and never consult this file.
+#   - Prices are operator-maintained estimates for governance, not billing
+#     truth — actual spend authority stays with the HELM Monitor spend tracker.
+models:
+  # ---- free tier (explicit for clarity; the :free suffix rule covers all) ----
+  "nvidia/nemotron-3-super-120b-a12b:free": 0.0
+  "qwen/qwen3-32b:free": 0.0
+  "deepseek/deepseek-chat-v3-0324:free": 0.0
+  # ---- paid (output $/MTok, approximate OpenRouter list) ---------------------
+  "qwen/qwen3-32b": 0.28
+  "deepseek/deepseek-chat-v3-0324": 0.88
+  "meta-llama/llama-3.3-70b-instruct": 0.30
+  "anthropic/claude-sonnet-4-6": 15.00

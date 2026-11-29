@@ -1,0 +1,13 @@
+[Unit]
+Description=HELM UI thermal-chart collector (read-only; decision 20261006)
+
+[Service]
+Type=simple
+ExecStart=@PYTHON@ @PREFIX@/scripts/thermal_collector.py
+User=@USER@
+Environment=THERMAL_OUT_DIR=@PREFIX@/status
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

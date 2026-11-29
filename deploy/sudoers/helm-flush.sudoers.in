@@ -1,0 +1,6 @@
+# HELM-282 (20261027): helm-proxy (the service user, @USER@) may flush the page cache + compact through
+# exactly one root-owned, argument-less script. Nothing else. Sits next to
+# /etc/sudoers.d/helm-compact (HELM-266), same shape.
+# Install: deploy/install.sh renders this to /etc/sudoers.d/helm-flush (0440)
+# Validate BEFORE relying on it: sudo visudo -cf /etc/sudoers.d/helm-flush
+@USER@ ALL=(root) NOPASSWD: @SBIN_DIR@/helm-flush-caches ""

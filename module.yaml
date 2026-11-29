@@ -1,0 +1,38 @@
+name: helm
+type: service
+status: active
+license: Apache-2.0
+grandfather_status: grandfathered-active
+version: "4.0"                 # first public release, 20261129
+repo_branch: main
+owner: helm-maintainers
+entrypoints:
+  - helm-proxy-v2.py          # helm-proxy.service (system unit, User=<service-user>), port 18790
+description: >
+  HELM: the LLM routing authority for <helm-host>. Priority-ordered admission (ThermalGate, WaitingRoom),
+  lounges with deadlines, checked bags (/v1/bags), chat and embed channels, memory-fit admission and relief.
+  3.3 adds POST /v1/search (HELM-207/322, MiniMax search-only, flag OFF by default).
+  3.8 adds the MiniMax Token Plan quota breaker (HELM-361): 503 HELM-CLOUD-QUOTA with a measured Retry-After instead of forwarding doomed calls (flag OFF by default).
+  3.6 refuses a deadline-carrying passenger HELM cannot admit in time (503 HELM_DEADLINE_UNATTAINABLE, HELM-362, flag OFF by default).
+  3.5 makes helm/cloud + web_search cloud-only (HELM-357): a MiniMax failure is returned as cloud_not_served, no local fallback.
+databases:
+  reads: []
+  writes:
+    - "example_crm.helm.lounge_* (role helm_lounge; lounge writer only, OFF until HELM_LOUNGE_DB_ENABLED)"
+external_services:
+  - "Ollama :11434 and pools (11535, 11536, 11546-11548)"
+  - "Postgres 127.0.0.1:5432 (lounge writer only)"
+environment_variables:
+  - HELM_LOUNGE_PG_URL        # process env only: <secrets-dir>/helm-proxy.env
+dependencies:
+  - "psycopg2 (<service-user> user site) - lounge writer only, imported lazily on first DB enable"
+docs:
+  readme: README.md
+  changelog: CHANGELOG.md
+  error_catalog: docs/ERROR_CATALOG.md
+  index: docs/INDEX.md
+  config: config/README.md
+  install: deploy/install.sh
+  acceptance_test: tests/install/test_fresh_box.sh
+risks:
+  - "Live config (config/helm-routes.yaml, config/helm.conf) is edited in place on /srv/helm; a deploy refuses a branch that touches either."

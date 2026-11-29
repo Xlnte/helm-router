@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Waiting-room release adapter (INFRA-126 contract: INFRA126_WAITINGROOM_RELEASE_COMMAND). Counterpart to
+# waitingroom-acquire — removes the filesystem lock marker for host+tier.
+# Reads one JSON doc {"run_id","host","tier","priority"} from stdin.
+set -euo pipefail
+
+doc="$(cat)"
+read -r host tier <<<"$(printf '%s' "$doc" | python3 -c '
+import json,sys
+d = json.load(sys.stdin)
+print(d.get("host","unknown"), d.get("tier","unknown"))
+')"
+
+lockmarker="${HELM_WAITINGROOM_LOCKDIR:-/var/lock/helm-waitingroom}/${host}.${tier}.lockdir"
+rm -rf "$lockmarker"
+exit 0

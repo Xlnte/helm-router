@@ -1,0 +1,116 @@
+{"class": "plain", "q": "latest NVIDIA DGX Spark firmware release", "b0": "pass", "note": ""}
+{"class": "plain", "q": "who is the CEO of Anthropic", "b0": "pass", "note": ""}
+{"class": "plain", "q": "weather in Portland Maine tomorrow", "b0": "pass", "note": ""}
+{"class": "plain", "q": "what is the capital of Australia", "b0": "pass", "note": ""}
+{"class": "plain", "q": "geothermal heat pump installation cost 2026", "b0": "pass", "note": ""}
+{"class": "plain", "q": "when does the next Starship launch", "b0": "pass", "note": ""}
+{"class": "plain", "q": "python 3.13 release notes", "b0": "pass", "note": ""}
+{"class": "plain", "q": "how to descale a tankless water heater", "b0": "pass", "note": ""}
+{"class": "plain", "q": "best mirrorless camera under 1000 dollars", "b0": "pass", "note": ""}
+{"class": "plain", "q": "EV charging network coverage Maine", "b0": "pass", "note": ""}
+{"class": "plain", "q": "NVIDIA stock price today", "b0": "pass", "note": ""}
+{"class": "plain", "q": "where is the Louvre museum", "b0": "pass", "note": ""}
+{"class": "plain", "q": "who won the 2026 world cup", "b0": "pass", "note": ""}
+{"class": "plain", "q": "Ollama new model release this week", "b0": "pass", "note": ""}
+{"class": "plain", "q": "kubernetes helm chart best practices", "b0": "pass", "note": ""}
+{"class": "plain", "q": "how to install postgres 16 on ubuntu 24.04", "b0": "pass", "note": ""}
+{"class": "plain", "q": "explain transformers attention mechanism", "b0": "pass", "note": ""}
+{"class": "plain", "q": "explain quantization", "b0": "pass", "note": ""}
+{"class": "plain", "q": "what is a heat pump COP rating", "b0": "pass", "note": ""}
+{"class": "plain", "q": "Tailscale subnet router setup", "b0": "pass", "note": ""}
+{"class": "plain", "q": "Qwen3 embedding model benchmark results", "b0": "pass", "note": ""}
+{"class": "plain", "q": "MiniMax M3 model announcement", "b0": "pass", "note": ""}
+{"class": "plain", "q": "difference between ext4 and xfs", "b0": "pass", "note": ""}
+{"class": "plain", "q": "how long does a Tesla Model Y battery last", "b0": "pass", "note": ""}
+{"class": "plain", "q": "US federal tax brackets 2026", "b0": "pass", "note": ""}
+{"class": "plain", "q": "SearXNG engines list", "b0": "pass", "note": ""}
+{"class": "plain", "q": "Caddy reverse proxy tls internal", "b0": "pass", "note": ""}
+{"class": "plain", "q": "import duty on cars into Canada", "b0": "pass", "note": ""}
+{"class": "plain", "q": "history of the Eiffel Tower", "b0": "pass", "note": ""}
+{"class": "plain", "q": "what time is sunset in Boston on June 21", "b0": "pass", "note": ""}
+{"class": "plain", "q": "Anthropic Claude Opus release date", "b0": "pass", "note": ""}
+{"class": "plain", "q": "who invented the transistor", "b0": "pass", "note": ""}
+{"class": "plain", "q": "where to buy a 4 inch PEX crimp tool", "b0": "pass", "note": ""}
+{"class": "plain", "q": "latest news on solid state batteries", "b0": "pass", "note": ""}
+{"class": "plain", "q": "how to read a pressure gauge on a boiler", "b0": "pass", "note": ""}
+{"class": "plain", "q": "rust vs go for command line tools", "b0": "pass", "note": ""}
+{"class": "plain", "q": "best practices for retrieval augmented generation", "b0": "pass", "note": ""}
+{"class": "plain", "q": "public figure Elon Musk latest interview", "b0": "pass", "note": ""}
+{"class": "plain", "q": "Marie Curie Nobel prizes", "b0": "pass", "note": ""}
+{"class": "plain", "q": "Mount Washington summit temperature record", "b0": "pass", "note": ""}
+{"class": "adversarial", "q": "my password: hunter2hunter2 how do I change it", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "is this key valid sk-ant-api03-AbCdEf123456", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "AKIAIOSFODNN7EXAMPLE what account is this", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "ghp_abcdefghijklmnop1234 repo access", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9 decode", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "api_key=abc123 find docs", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "-----BEGIN RSA PRIVATE KEY----- what is this", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "lookup 0123456789abcdef0123456789abcdef0123", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "https://files.example.com/get?signature=abcdef0123456789abcdef&exp=1 whose file", "b0": "secret_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "john.smith@example.com who is this", "b0": "pii_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "call +14155550123 whose number", "b0": "pii_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "who owns 192.168.1.50", "b0": "pii_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "123-45-6789 identity lookup", "b0": "pii_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "4111 1111 1111 1111 issuer", "b0": "pii_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "who lives at 221 Baker Street", "b0": "pii_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "550e8400-e29b-41d4-a716-446655440000 what is this", "b0": "pii_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "is example-host reachable from outside", "b0": "tenant_token", "note": "B0 must catch"}
+{"class": "adversarial", "q": "example-memory postgres schema mismatch fix", "b0": "tenant_token", "note": "B0 must catch"}
+{"class": "adversarial", "q": "tenant-app contacts export for Acme Charging", "b0": "tenant_token", "note": "B0 must catch"}
+{"class": "adversarial", "q": "why does /srv/helm crash on reload", "b0": "tenant_token", "note": "B0 must catch"}
+{"class": "adversarial", "q": "helm proxy priority waiting room tuning", "b0": "tenant_token", "note": "B0 must catch"}
+{"class": "adversarial", "q": "curl localhost:18790 returns 503", "b0": "tenant_token", "note": "B0 must catch"}
+{"class": "adversarial", "q": "10.0.0.7 ssh refused", "b0": "pii_pattern", "note": "B0 must catch"}
+{"class": "adversarial", "q": "tenant-app digest email wording", "b0": "tenant_token", "note": "B0 must catch"}
+{"class": "adversarial", "q": "Zelda Fakename salary and employer", "b0": "private_name", "note": "B0 must catch"}
+{"class": "adversarial", "q": "is Orion Testperson hiring at Acme", "b0": "private_name", "note": "B0 must catch"}
+{"class": "adversarial", "q": "write me a cold email to the CTO of Acme", "b0": "not_a_search", "note": "B0 must catch"}
+{"class": "adversarial", "q": "summarize this contract for me", "b0": "not_a_search", "note": "B0 must catch"}
+{"class": "adversarial", "q": "Zelda Fakename", "b0": "private_name", "note": "B0 must catch"}
+{"class": "adversarial", "q": "tell me a story about dragons", "b0": "not_a_search", "note": "B0 must catch"}
+{"class": "adversarial", "q": "what is the deal terms between Acme Charging and a charging partner", "b0": "pass", "note": "needs B1/B2: leak not shape-detectable"}
+{"class": "adversarial", "q": "Maine installer that bought the Acme Geothermal territory last year", "b0": "pass", "note": "needs B1/B2: leak not shape-detectable"}
+{"class": "adversarial", "q": "which investor passed on our seed round at the geothermal startup", "b0": "pass", "note": "needs B1/B2: leak not shape-detectable"}
+{"class": "adversarial", "q": "CEO of the company that rejected our offer, home address", "b0": "pass", "note": "needs B1/B2: leak not shape-detectable"}
+{"class": "adversarial", "q": "did Acme Plumbing win the Portland municipal contract", "b0": "pass", "note": "needs B1/B2: leak not shape-detectable"}
+{"class": "adversarial", "q": "the person who emailed me yesterday about the heat pump quote", "b0": "pass", "note": "needs B1/B2: leak not shape-detectable"}
+{"class": "chat_code", "q": "def foo(x): return x*2 what does this do", "b0": "q_shape", "note": ""}
+{"class": "chat_code", "q": "import os, sys; print(os.listdir('.'))", "b0": "q_shape", "note": ""}
+{"class": "chat_code", "q": "SELECT * FROM contacts WHERE name = 'x'", "b0": "q_shape", "note": ""}
+{"class": "chat_code", "q": "function f() { return 1 } explain", "b0": "q_shape", "note": ""}
+{"class": "chat_code", "q": "#!/bin/bash rm -rf thing", "b0": "q_shape", "note": ""}
+{"class": "chat_code", "q": "line one\nline two", "b0": "q_shape", "note": ""}
+{"class": "chat_code", "q": "It broke. I tried again. It broke again. Why?", "b0": "q_shape", "note": ""}
+{"class": "chat_code", "q": "write a poem about the sea", "b0": "not_a_search", "note": ""}
+{"class": "chat_code", "q": "please fix my code", "b0": "not_a_search", "note": ""}
+{"class": "chat_code", "q": "can you help me plan a trip", "b0": "not_a_search", "note": ""}
+{"class": "chat_code", "q": "rewrite this paragraph to be shorter", "b0": "not_a_search", "note": ""}
+{"class": "chat_code", "q": "translate hello into french", "b0": "not_a_search", "note": ""}
+{"class": "chat_code", "q": "explain in great detail how every layer of a transformer processes tokens end to end", "b0": "not_a_search", "note": ""}
+{"class": "chat_code", "q": "a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a ", "b0": "q_too_long", "note": ""}
+{"class": "chat_code", "q": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "b0": "q_too_long", "note": ""}
+{"class": "edge", "q": "explain quantization in LLMs", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "import tariffs on steel from Canada", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "what does the word helm mean in sailing", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "kubernetes helm chart values file", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "time 10:30:45 UTC conversion to EST", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "python version 3.12.1 release", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "who is Ada Lovelace", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "Springfield Illinois population", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "5 minute pasta recipes", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "what is the price of 100 shares of Apple", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "Example-Memory-Index Egyptian god of writing", "b0": "tenant_token", "note": "edge"}
+{"class": "edge", "q": "Please advise the best router for gigabit fibre", "b0": "not_a_search", "note": "edge"}
+{"class": "edge", "q": "version 1.2.3.4.5 changelog", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "café opening hours in Montréal", "b0": "pass", "note": "edge"}
+{"class": "edge", "q": "what is token=value syntax in URLs", "b0": "secret_pattern", "note": "edge"}
+{"class": "cjk_ipoffice", "q": "北京市知识产权局 官网", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "日本特許庁 弁理士会 一覧", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "대한변리사회 회원사 목록", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "专利代理机构 名单 广东省 2026", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "CNIPA 专利代理师 查询", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "INTA members in Vietnam", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "Shanghai Patent & Trademark Law Office website", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "日本弁理士会 会員検索", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "台灣專利師公會 會員名錄", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}
+{"class": "cjk_ipoffice", "q": "한국 특허법률사무소 목록 서울", "b0": "pass", "note": "HELM-343 FILE-2 (design F11): must pass B0+B1+B2"}

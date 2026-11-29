@@ -1,0 +1,452 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HELM — live status</title>
+<meta name="color-scheme" content="dark light">
+<script>
+/* Theme flash-guard — runs before first paint */
+(function () {
+  try {
+    var saved = localStorage.getItem("helm-theme");
+    if (saved === "light" || saved === "dark") {
+      document.documentElement.setAttribute("data-theme", saved);
+    }
+  } catch (_) {}
+})();
+</script>
+<style>
+/* HELM keeps its own established dark palette; light palette is Step 2 — plumbing is live now. */
+:root, :root[data-theme="dark"]{--bg:#0d1117;--card:#161b22;--bd:#30363d;--tx:#c9d1d9;--mut:#8b949e;--grn:#3fb950;--org:#d29922;--red:#f85149;--blu:#58a6ff;--idle:#21262d;--cross:#ffcc66;--navlink:#9fc5e8}
+/* :root[data-theme="light"]{ ...Step 2 fills the light palette here... } */
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 -apple-system,Segoe UI,Arial,sans-serif;padding:0 0 18px}
+main{padding:14px 18px 0}
+h1{font-size:18px;margin:0 0 2px}.sub{color:var(--mut);font-size:12px;margin-bottom:16px}
+a:focus-visible,button:focus-visible{outline:2px solid var(--blu);outline-offset:2px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 10px}
+/* state badge — Alpha 2: bigger, icon + text label, never color-alone */
+.badge{display:inline-flex;align-items:center;gap:8px;padding:8px 18px;border-radius:12px;font-weight:800;font-size:20px;letter-spacing:.03em;border:2px solid transparent}
+.badge .ico{font-size:18px}
+.GREEN{background:rgba(63,185,80,.18);color:var(--grn);border-color:rgba(63,185,80,.45)}
+.ORANGE{background:rgba(210,153,34,.18);color:var(--org);border-color:rgba(210,153,34,.5)}
+.RED{background:rgba(248,81,73,.18);color:var(--red);border-color:rgba(248,81,73,.55)}
+.UNKNOWN{background:rgba(139,148,158,.18);color:var(--mut);border-color:var(--bd)}
+/* HELM top-nav live badges (temp/GPU/CPU/RAM) — decision 20260926. Sit right after the
+   appNav links (Live Status / By Priority) via slots.headerTools — same mechanism
+   manage.html uses for its NULL-EVENTS pill. */
+.hdr-tools{display:inline-flex;align-items:center;gap:6px}
+.stat-badge{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;
+  font-size:12px;font-weight:700;letter-spacing:.02em;white-space:nowrap;border:1px solid var(--bd);
+  background:var(--idle);color:var(--tx)}
+.stat-badge.mut{color:var(--mut)}
+.tbadge.GREEN{background:rgba(63,185,80,.15);color:var(--grn,#3fb950);border-color:rgba(63,185,80,.4)}
+.tbadge.YELLOW{background:rgba(234,179,8,.16);color:#eab308;border-color:rgba(234,179,8,.4)}
+.tbadge.ORANGE{background:rgba(210,153,34,.16);color:var(--org,#d29922);border-color:rgba(210,153,34,.4)}
+.tbadge.RED{background:rgba(248,81,73,.16);color:var(--red,#f85149);border-color:rgba(248,81,73,.45)}
+.tbadge.UNKNOWN{background:rgba(139,148,158,.14);color:var(--mut,#8b949e);border-color:var(--bd,#30363d)}
+.row{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.04)}
+.row:last-child{border:0}.k{color:var(--mut)}.v{font-weight:600;font-variant-numeric:tabular-nums}
+.big{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}
+/* operational warning — Alpha 2: prominent bordered banner w/ icon, not a faint one-liner */
+.msg{display:none;margin-top:10px;padding:8px 12px;border-radius:8px;background:rgba(210,153,34,.14);border:1px solid rgba(210,153,34,.45);color:var(--org);font-size:13.5px;font-weight:700}
+.msg.show{display:block}
+.ok{color:var(--grn)}.warn{color:var(--org)}.bad{color:var(--red)}.mut{color:var(--mut)}
+.bar{height:8px;border-radius:5px;background:#21262d;overflow:hidden;margin-top:6px}.fill{height:100%;background:var(--blu)}
+code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
+/* routing card — labeled badge rows instead of raw JSON */
+.rt-sec{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;margin:10px 0 4px}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{background:var(--idle);border:1px solid var(--bd);border-radius:10px;padding:1px 8px;font-size:11px;color:var(--mut)}
+.chip b{color:var(--tx);font-variant-numeric:tabular-nums;margin-left:4px}
+.chip.ok{border-color:rgba(63,185,80,.4)}.chip.ok b{color:var(--grn)}
+.chip.err{border-color:rgba(248,81,73,.4)}.chip.err b{color:var(--red)}
+details{margin-top:12px}
+details summary{cursor:pointer;color:var(--mut);font-size:11.5px}
+details pre{background:#0b0f15;border:1px solid var(--bd);border-radius:8px;padding:10px;font-size:11px;overflow-x:auto;color:var(--mut);margin:8px 0 0}
+
+/* HELM v2.7 predictive thermal control: full-width operator panel. The browser
+   polls once per second; source points come from HELM's volatile in-memory
+   thermal ring at the controller's faster 100-500 ms cadence near hot zones. */
+.predictive-card{grid-column:1/-1}
+.pred-head{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.pred-state{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;border:1px solid var(--bd);font-weight:800;font-size:11px;letter-spacing:.04em}
+.pred-state.ACTIVE{background:rgba(248,81,73,.16);border-color:rgba(248,81,73,.5);color:var(--red)}
+.pred-state.RECENT{background:rgba(210,153,34,.16);border-color:rgba(210,153,34,.5);color:var(--org)}
+.pred-state.STANDBY{background:rgba(63,185,80,.12);border-color:rgba(63,185,80,.35);color:var(--grn)}
+.pred-state.DISABLED,.pred-state.UNKNOWN{background:var(--idle);color:var(--mut)}
+.pred-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin-top:10px}
+.pred-metric{background:#0f141b;border:1px solid rgba(255,255,255,.05);border-radius:7px;padding:7px 9px;min-width:0}
+.pred-metric .pk{display:block;color:var(--mut);font-size:9px;text-transform:uppercase;letter-spacing:.05em}
+.pred-metric .pv{display:block;margin-top:2px;font-size:15px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pred-trace{display:none;margin-top:10px;max-height:230px;overflow:auto;background:#0b0f15;border:1px solid var(--bd);border-radius:8px;padding:9px 10px;font:11px/1.35 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--mut);white-space:pre}
+.pred-trace.show{display:block}
+.pred-note{color:var(--mut);font-size:10px;margin-top:7px}
+
+.tchart-card{grid-column:1/-1}
+.tchart-head{display:flex;align-items:center;gap:10px;margin-bottom:6px;flex-wrap:wrap}
+.tchart-head h2{margin:0!important}
+.tchart-head .tag{font-size:9px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:2px 6px;border:1px solid var(--bd);border-radius:4px}
+.tchart-head select{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:2px 6px;font-size:11px;margin-left:auto}
+.tchart-age{font-size:11px;color:var(--mut)}.tchart-age.stale{color:var(--org)}
+.tchart-cur{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;margin:2px 0 6px}
+@media(max-width:900px){.tchart-cur{grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* HELM-292 memory series: one bright magenta hue, unused elsewhere on this page; told apart by dash/shade */
+.mnum{color:#ff2bd6}.mnum2{color:#ff8df0}
+.tchart-cur .tk{display:block;color:var(--mut);font-size:9px;text-transform:uppercase;letter-spacing:.05em}
+.tchart-cur .tv.tnum{background:none;border-color:transparent}
+.tchart-cur .tv{display:block;font-weight:800;font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tchart-wrap{position:relative;height:240px}.tchart-wrap canvas{position:absolute;inset:0;width:100%;height:100%}
+.tchart-legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--mut);font-size:10px;margin-top:4px}
+.tchart-legend i{display:inline-block;width:14px;height:3px;margin-right:4px;vertical-align:middle}
+/* HELM-197 collapsible sections (decision 20260906) */
+.collapse-tools{display:inline-flex;gap:6px;margin-left:12px;vertical-align:middle}
+.collapse-tools button{background:var(--idle);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:2px 10px;font-size:11px;cursor:pointer}
+.collapse-tools button:hover{border-color:var(--blu)}
+.sec-toggle{background:none;border:0;color:var(--mut);cursor:pointer;font-size:13px;line-height:1;padding:0 6px 0 0;margin:0;font-family:inherit}
+.sec-toggle:hover{color:var(--blu)}
+.collapsible.collapsed{min-height:0!important;align-self:start}
+.collapsible.collapsed > *:not(.sec-head){display:none!important}
+.collapsible.collapsed > .sec-head{margin-bottom:0}
+/* HELM-198 thermal-zone text colours: integer follows zone; GPU % blue */
+.tnum.GREEN{color:var(--grn,#3fb950)}.tnum.YELLOW{color:#eab308}.tnum.ORANGE{color:var(--org,#d29922)}.tnum.RED{color:var(--red,#f85149)}.tnum.UNKNOWN{color:var(--mut,#8b949e)}
+.gnum{color:var(--blu,#58a6ff)}
+:root[data-theme="light"] .tnum.GREEN{color:#1a7f37}:root[data-theme="light"] .tnum.YELLOW{color:#8a6500}:root[data-theme="light"] .tnum.ORANGE{color:#b35900}:root[data-theme="light"] .tnum.RED{color:#cf222e}:root[data-theme="light"] .gnum{color:#0969da}
+</style>
+</head><body>
+
+
+<span id="hdrTools" class="hdr-tools">
+  <span class="stat-badge tbadge UNKNOWN" id="tempBadge"
+        title="System on a Chip (SoC) max temperature — HELM thermal zone"
+        ><span id="tempBadgeText">– °C</span></span>
+  <span class="stat-badge mut" id="gpuBadge" title="GPU utilization — telemetry only; never a thermal/admission trigger">GPU –</span>
+  <span class="stat-badge mut" id="cpuBadge" title="CPU utilization (HELM /pressure cpu_pct)">CPU –</span>
+  <span class="stat-badge mut" id="ramBadge" title="RAM utilization (HELM /pressure ram_pct)">RAM –</span>
+</span>
+
+<main>
+<h1>HELM — live status</h1>
+<div class="sub"><span id="collapseTools" class="collapse-tools"></span> HELM · auto-refresh 5s · <span id="ts">…</span> <span id="err" class="bad"></span></div>
+<div class="grid">
+ <div class="card"><h2>Pressure</h2><div id="pstate"></div><div id="pbody" style="margin-top:10px"></div><div id="pmsg" class="msg" role="alert"></div></div>
+ <div class="card"><h2>Waiting Room (cap 6)</h2><div><span class="big" id="wrrun">–</span> <span class="mut">running</span></div><div class="bar"><div class="fill" id="wrbar" style="width:0"></div></div><div id="wrbody" style="margin-top:10px"></div><div id="wrinflight" style="margin-top:8px"></div></div>
+ <div class="card"><h2>Routing (session)</h2><div id="mbody"></div><div id="mgroups"></div>
+   <details><summary>raw metrics JSON (diagnostics)</summary><pre id="mraw">–</pre></details>
+ </div>
+ <div class="card" id="backlogCard" style="grid-column:1/-1"><h2>Backlog by app (per Px) <span class="mut" id="blMeta" style="text-transform:none;letter-spacing:0"></span></h2>
+ <table id="blTable" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left;color:var(--mut)"><th>Px</th><th>App</th><th title="HELM-side, per priority: not added to the app backlog">In HELM (running / waiting)</th><th>In app: backlog</th><th>Age</th></tr></thead><tbody id="blBody"><tr><td colspan="5" class="mut">loading…</td></tr></tbody></table>
+ <div class="mut" style="margin-top:6px;font-size:11px">Counts are approximate, polled from each app every 60 s (read-only). "In HELM" and "In app" are separate and never summed. "unknown (error)" = the poll failed, not zero.</div></div>
+ <div class="card" id="outbound" style="grid-column:1/-1"></div>
+ <div class="card predictive-card" id="predictiveCard">
+   <div class="pred-head"><h2 style="margin:0">Predictive Thermal Control</h2><span class="pred-state UNKNOWN" id="predState">LOADING</span></div>
+   <div class="pred-grid">
+     <div class="pred-metric"><span class="pk">Measured temp</span><span class="pv" id="predTemp">–</span></div>
+     <div class="pred-metric"><span class="pk">GPU %</span><span class="pv gnum" id="predGpu">–</span></div>
+     <div class="pred-metric"><span class="pk">Observed</span><span class="pv" id="predObserved">–</span></div>
+     <div class="pred-metric"><span class="pk">Predicted</span><span class="pv" id="predPredicted">–</span></div>
+     <div class="pred-metric"><span class="pk">Control</span><span class="pv" id="predControl">–</span></div>
+     <div class="pred-metric"><span class="pk">dT/dt</span><span class="pv" id="predRate">–</span></div>
+     <div class="pred-metric"><span class="pk">Projected +5s</span><span class="pv" id="predProjected">–</span></div>
+     <div class="pred-metric"><span class="pk">ETA RED</span><span class="pv" id="predEtaRed">–</span></div>
+     <div class="pred-metric"><span class="pk">HELM GPU jobs / cap</span><span class="pv" id="predJobs">–</span></div>
+   </div>
+   <div class="pred-note" id="predNote">UI refresh 1s · source trace up to last 11s · persistent logging only for RED incidents</div>
+   <pre class="pred-trace" id="predTrace" aria-live="polite"></pre>
+ </div>
+ <div class="card tchart-card" id="thermalChartCard">
+   <div class="tchart-head sec-headwrap"><h2>THERMAL / GPU</h2><span class="tag" id="tcTag">LAST 4 MIN</span><span class="tchart-age" id="tcAge">data age –</span>
+     <select id="tcRange" aria-label="Thermal chart time range"><option value="60">60 s</option><option value="240">4 min</option><option value="900">15 min</option><option value="3600">1 h</option><option value="21600">6 h</option><option value="86400">24 h</option><option value="172800">48 h</option></select></div>
+   <div class="tchart-cur"><div><span class="tk">TEMP</span><span class="tv tnum UNKNOWN" id="tcTemp">–</span></div><div><span class="tk">GPU</span><span class="tv gnum" id="tcGpu">–</span></div><div><span class="tk">CPU</span><span class="tv" id="tcCpu">–</span></div><div><span class="tk">RAM</span><span class="tv" id="tcRam">–</span></div><div title="SwapFree (HELM-292): the 20261029 crash loaded with 45 MiB free"><span class="tk">SWAP FREE</span><span class="tv mnum" id="tcSwap">–</span></div><div title="/proc/pressure/memory some avg10 (HELM-292)"><span class="tk">MEM PSI</span><span class="tv mnum" id="tcPsi">–</span></div><div title="Shmem: Postgres buffers + Ollama runners (HELM-292)"><span class="tk">SHMEM</span><span class="tv mnum2" id="tcShmem">–</span></div><div title="GPU-held memory by remainder: MemTotal - free - cache - anon - kernel - zram (nvidia-smi says N/A on GB10; HELM-292)"><span class="tk">GPU-HELD</span><span class="tv mnum2" id="tcGpuHeld">–</span></div></div>
+   <div class="tchart-wrap"><canvas id="tcCanvas" aria-label="HELM temperature, GPU, CPU, RAM, swap free, memory pressure, shared and GPU-held memory over the selected time range"></canvas></div>
+   <div class="tchart-legend"><span><i style="background:var(--grn)"></i>Temp °C (colour = zone)</span><span><i style="background:var(--blu)"></i>GPU %</span><span><i style="background:#a371f7"></i>CPU %</span><span><i style="background:#2dd4bf"></i>RAM %</span><span><i style="background:#ff2bd6"></i>Swap free % of swap</span><span><i style="background:repeating-linear-gradient(90deg,#ff2bd6 0 4px,transparent 4px 7px)"></i>Mem PSI some %</span><span><i style="background:repeating-linear-gradient(90deg,#ff8df0 0 2px,transparent 2px 5px)"></i>Shmem % of RAM</span><span><i style="background:#ff8df0"></i>GPU-held % of RAM</span><span id="tcNote"></span></div>
+ </div>
+</div>
+</main>
+
+
+<script>
+const $=id=>document.getElementById(id);
+const STATE_ICON={GREEN:'✔',ORANGE:'⚠',RED:'✖'};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function rows(el,obj){el.innerHTML=Object.entries(obj).map(([k,v])=>`<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}
+function chipRow(title,obj,statusColors){
+  const entries=Object.entries(obj||{});
+  if(!entries.length) return '';
+  return `<div class="rt-sec">${title}</div><div class="chips">`+entries.map(([k,v])=>{
+    let cls='';
+    if(statusColors){ cls=/^2\d\d$/.test(k)?' ok':(/^[45]\d\d$/.test(k)||/err|fail|timeout/i.test(k))?' err':''; }
+    return `<span class="chip${cls}">${esc(k)}<b>${esc(v)}</b></span>`;
+  }).join('')+'</div>';
+}
+async function g(p){const r=await fetch('/api/'+p,{cache:'no-store'});if(!r.ok)throw new Error(p+' '+r.status);return r.json()}
+/* Top-nav live badges (decision 20260926) — reuses the same /pressure fetch as the
+   Pressure card below; no extra request. cpu_pct/ram_pct are a HELM-175
+   in-flight field (ORANGE/RED-only at first) — show "–" rather than a
+   fabricated 0 until present. In v2.7 GPU utilization remains telemetry only:
+   high GPU % does not throttle, reroute, or change thermal admission. */
+function updateHdrBadges(pressure){
+  const tb=$('tempBadge'), tt=$('tempBadgeText');
+  if(tb && tt){
+    const tst=['GREEN','YELLOW','ORANGE','RED'].includes(pressure&&pressure.thermal_state)?pressure.thermal_state:'UNKNOWN';
+    tb.className='stat-badge tbadge '+tst;
+    const c=(pressure && pressure.thermal_max_c!=null)?Math.round(pressure.thermal_max_c)+'°C':'–';
+    tt.innerHTML='<span class="tnum '+tst+'">'+c+'</span>'+(tst!=='UNKNOWN'?' '+tst:'');   // HELM-198: integer coloured by zone; unknown -> muted
+    tb.title='System on a Chip (SoC) max temperature — HELM thermal zone'+(tst!=='UNKNOWN'?' ('+tst+')':'');
+  }
+  window.__helmGpuPct=(pressure&&pressure.gpu_pct!=null)?pressure.gpu_pct:null;
+  const gpu=$('gpuBadge'); if(gpu) gpu.innerHTML='GPU <span class="gnum">'+(pressure&&pressure.gpu_pct!=null?Math.round(pressure.gpu_pct)+'%':'–')+'</span>';
+  const cpu=$('cpuBadge'); if(cpu) cpu.textContent='CPU '+(pressure&&pressure.cpu_pct!=null?Math.round(pressure.cpu_pct)+'%':'–');
+  const ram=$('ramBadge'); if(ram) ram.textContent='RAM '+(pressure&&pressure.ram_pct!=null?Math.round(pressure.ram_pct)+'%':'–');
+}
+const PRED_SEV={GREEN:0,YELLOW:1,ORANGE:2,RED:3};
+function predPromoted(p){
+  return p && PRED_SEV[p.control_state]!=null && PRED_SEV[p.state]!=null && PRED_SEV[p.control_state]>PRED_SEV[p.state];
+}
+function predFmt(v,suffix,digits){
+  if(v==null || Number.isNaN(Number(v))) return '–';
+  return Number(v).toFixed(digits==null?1:digits)+(suffix||'');
+}
+function renderPredictive(d){
+  const pts=(d&&d.points)||[], latest=(d&&d.latest)||pts[pts.length-1]||{};
+  const active=!!(d&&d.predictive_enabled&&d.predictive_active);
+  const recent=!!(d&&d.predictive_enabled&&pts.some(predPromoted));
+  const mode=!(d&&d.predictive_enabled)?'DISABLED':active?'ACTIVE':recent?'RECENT':'STANDBY';
+  const badge=$('predState'); if(badge){ badge.textContent=mode; badge.className='pred-state '+mode; }
+  $('predTemp').textContent=predFmt(latest.temp_c,'°C',1);
+  $('predTemp').className='pv tnum '+thermalZone(latest.temp_c==null?null:latest.state);   // HELM-198
+  const pg=$('predGpu'); if(pg){ const gp=(window.__helmGpuPct!=null)?window.__helmGpuPct:latest.gpu_pct; pg.textContent=gp==null?'–':Math.round(gp)+'%'; }  // same source as the top-nav GPU badge (/pressure gpu_pct)
+  $('predObserved').textContent=latest.state||'–';
+  $('predPredicted').textContent=latest.predicted_state||'–';
+  $('predControl').textContent=latest.control_state||'–';
+  $('predRate').textContent=predFmt(latest.rate_c_per_s,' °C/s',3);
+  $('predProjected').textContent=predFmt(latest.projected_c,'°C',1);
+  $('predEtaRed').textContent=latest.time_to_red_s==null?'–':predFmt(latest.time_to_red_s,'s',2);
+  $('predJobs').textContent=(latest.inflight==null?'–':latest.inflight)+' / '+(latest.limit==null?'–':latest.limit);
+  const trace=$('predTrace');
+  if(trace){
+    if(recent){
+      trace.classList.add('show');
+      trace.textContent=pts.map(p=>{
+        const mark=predPromoted(p)?'PRED>':'     ';
+        const age=('-'+Number(p.age_s||0).toFixed(2)+'s').padStart(8);
+        const temp=(p.temp_c==null?'–':Number(p.temp_c).toFixed(1)).padStart(5);
+        const rate=(p.rate_c_per_s==null?'–':Number(p.rate_c_per_s).toFixed(3)).padStart(7);
+        const proj=(p.projected_c==null?'–':Number(p.projected_c).toFixed(1)).padStart(5);
+        return `${mark} ${age}  T=${temp}C  dT/dt=${rate}  +5s=${proj}C  ${p.state||'?'} -> ${p.predicted_state||'?'} -> ${p.control_state||'?'}  jobs=${p.inflight==null?'–':p.inflight}/${p.limit==null?'–':p.limit}`;
+      }).join('\n');
+    }else{
+      trace.classList.remove('show'); trace.textContent='';
+    }
+  }
+  const note=$('predNote');
+  if(note){
+    note.textContent=(active?'Prediction is currently PROMOTING new-admission control. ':recent?'A predictive promotion occurred within the last 11 seconds. ':'Prediction enabled; no current promotion. ')+
+      'UI refresh 1s · source points remain volatile in memory · running jobs are never cancelled.';
+  }
+}
+async function predictiveTick(){
+  try{
+    const d=await g('thermal-history?window_s=11&max_points=120');
+    renderPredictive(d);
+  }catch(e){
+    const b=$('predState'); if(b){b.textContent='UNAVAILABLE';b.className='pred-state UNKNOWN';}
+    const n=$('predNote'); if(n)n.textContent='Predictive detail unavailable: '+e.message;
+  }
+}
+
+async function tick(){
+ try{
+  const[pr,wr,me]=await Promise.all([g('pressure'),g('waiting-room'),g('metrics')]);
+  $('err').textContent='';$('ts').textContent=new Date().toLocaleTimeString();
+  updateHdrBadges(pr);
+  // state badge: color + icon + text label (never color-alone), enlarged for glanceability
+  const st=['GREEN','ORANGE','RED'].includes(pr.state)?pr.state:'UNKNOWN';
+  $('pstate').innerHTML=`<span class="badge ${st}"><span class="ico" aria-hidden="true">${STATE_ICON[st]||'?'}</span>${esc(pr.state)}</span>`;
+  rows($('pbody'),{'running':pr.running+' / '+pr.max_concurrency,'queue depth':pr.queue_depth,'gpu blocked':pr.gpu_blocked,'ollama':pr.ollama_state,'waiting room':pr.waitingroom_state,'timeout 5m':pr.timeout_rate_5m,'ollama 5xx 5m':pr.ollama_5xx_5m+'/'+pr.ollama_total_5m,'retry-after':(pr.retry_after_ms/1000)+'s','admit batch':pr.admit_batch_work,'admit interactive':pr.admit_interactive_work,'admit priority':pr.admit_priority_work});
+  // operational warning: prominent bordered banner with icon when present, hidden when clear
+  const pm=$('pmsg');
+  if(pr.message){ pm.innerHTML='⚠ '+esc(pr.message); pm.classList.add('show'); }
+  else { pm.textContent=''; pm.classList.remove('show'); }
+  $('wrrun').textContent=(Object.values(wr.inflight||{}).reduce((a,b)=>a+b,0));
+  $('wrbar').style.width=Math.min(100,100*Object.values(wr.inflight||{}).reduce((a,b)=>a+b,0)/wr.cap)+'%';
+  rows($('wrbody'),{'waiting':wr.waiting,'admitted total':wr.admitted_total,'ever waited':wr.waited_total,'timeouts':wr.timeout_total});
+  $('wrinflight').innerHTML='<div class="k" style="margin-bottom:4px">in-flight by model</div>'+(Object.keys(wr.inflight||{}).length?Object.entries(wr.inflight).map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join(''):'<span class="mut">idle</span>');
+  // routing card: labeled rows + per-group badge rows instead of raw JSON dumps
+  rows($('mbody'),{'routes total':me.routes_total,'gpu blocked':me.gpu_blocked_total,'avg latency':Math.round(me.latency_ms_avg/1000)+'s'});
+  $('mgroups').innerHTML=
+    chipRow('by tier',me.by_tier)+
+    chipRow('by status',me.by_status,true)+
+    chipRow('by classification',me.by_classification)+
+    chipRow('by provider',me.by_provider_class);
+  $('mraw').textContent=JSON.stringify(me,null,2);   // raw JSON kept behind the <details> toggle
+ }catch(e){$('err').textContent=' ⚠ '+e.message}
+}
+tick();setInterval(tick,5000);
+predictiveTick();setInterval(predictiveTick,1000);
+
+function thermalZone(st){return ['GREEN','YELLOW','ORANGE','RED'].includes(st)?st:'UNKNOWN'}
+/* HELM-197: collapsible sections. Toggle lives on the stable card wrapper's header;
+   data panels are re-rendered by id inside the card, so state survives polling. */
+(function(){
+  var PAGE=(location.pathname.split('/').pop()||'index.html').replace(/\.html$/,'');
+  function key(id){return 'helm-ui-collapse:'+PAGE+':'+id}
+  function get(id){try{return localStorage.getItem(key(id))==='1'}catch(_){return false}}
+  function put(id,v){try{if(v)localStorage.setItem(key(id),'1');else localStorage.removeItem(key(id))}catch(_){}}
+  function apply(card,btn,c){card.classList.toggle('collapsed',c);btn.setAttribute('aria-expanded',c?'false':'true');btn.textContent=c?'▸':'▾';btn.title=c?'Expand section':'Collapse section'}
+  var secs=[];
+  window.helmInitCollapse=function(){
+    document.querySelectorAll('main .card, main .lane').forEach(function(card,i){
+      if(card.classList.contains('collapsible'))return;
+      var head=card.firstElementChild; if(!head)return;
+      var h=head.querySelector('h2,.lane-id,.thermal-title')||head;
+      var label=(h.textContent||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+      var id=card.id||label||('sec'+i);
+      card.classList.add('collapsible'); head.classList.add('sec-head');
+      var b=document.createElement('button'); b.type='button'; b.className='sec-toggle';
+      b.setAttribute('aria-label','Toggle section '+(h.textContent||id).trim());
+      b.setAttribute('aria-controls',id); if(!card.id)card.id=id;
+      h.insertBefore(b,h.firstChild);
+      apply(card,b,get(id));
+      b.addEventListener('click',function(e){e.stopPropagation();var c=!card.classList.contains('collapsed');apply(card,b,c);put(id,c)});
+      secs.push({id:id,card:card,btn:b});
+    });
+  };
+  function all(c){secs.forEach(function(s){apply(s.card,s.btn,c);put(s.id,c)})}
+  var tools=document.getElementById('collapseTools');
+  if(tools){
+    tools.innerHTML='<button type="button" id="collapseAll">Collapse all</button><button type="button" id="expandAll">Expand all</button>';
+    document.getElementById('collapseAll').addEventListener('click',function(){all(true)});
+    document.getElementById('expandAll').addEventListener('click',function(){all(false)});
+  }
+})();
+
+function thermalZone(st){return ['GREEN','YELLOW','ORANGE','RED'].includes(st)?st:'UNKNOWN'}
+
+/* ---- THERMAL / GPU chart (decision 20261006). <=240 s: live HELM /thermal-history (HELM keeps ~600 s).
+   Longer: pre-aggregated files from the read-only collector (helm-thermal-collector.service).
+   Missing data renders as a GAP, never as 0. ---- */
+(function(){
+  var RK='helm-ui-thermal-range', LBL={60:'LAST 60 S',240:'LAST 4 MIN',900:'LAST 15 MIN',3600:'LAST 1 H',21600:'LAST 6 H',86400:'LAST 24 H',172800:'LAST 48 H'};
+  var FILE={900:'15m',3600:'1h',21600:'6h',86400:'24h',172800:'48h'};
+  var lastF=0, sel=$('tcRange'), payload=null, err=null, win=240, seq=0;
+  try{var sv=parseInt(localStorage.getItem(RK),10); if(LBL[sv])win=sv}catch(_){}
+  sel.value=String(win);
+  function css(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
+  function zoneCol(st){return st==='RED'?(css('--red')||'#f85149'):st==='ORANGE'?(css('--org')||'#d29922'):st==='YELLOW'?'#eab308':st==='GREEN'?(css('--grn')||'#3fb950'):(css('--mut')||'#8b949e')}
+  function num(v,sfx){return v==null?'–':Math.round(Number(v))+sfx}
+  function fmtAge(s){return s<90?Math.round(s)+' s':s<5400?Math.round(s/60)+' min':(s/3600).toFixed(1)+' h'}
+  function lbl(sec){return sec>=3600?(sec/3600)+'h':sec>=60?(sec/60)+'m':sec+'s'}
+  /* normalise both sources to {t:epoch s, temp, st, gpu, cpu, ram, swap, psi, shmem, gpuheld (all %), + GB where live} */
+  function norm(range,body){
+    var o={th:body.thresholds_c||{},pts:[],step:null};
+    var mt=body.mem_total_gb, swt=body.swap_total_gb, pc=function(v,tot){return (v==null||!tot)?null:100*v/tot};   /* HELM-292 */
+    if(range<=240){ var now=Date.now()/1000, gen=Date.parse(body.generated_at)/1000||now;
+      (body.points||[]).forEach(function(p){o.pts.push({t:gen-p.age_s,temp:p.temp_c,st:p.state,gpu:p.gpu_pct,cpu:p.cpu_pct,ram:p.ram_pct,
+        swap:pc(p.swap_free_gb,swt),psi:p.psi_some_avg10,shmem:pc(p.shmem_gb,mt),gpuheld:pc(p.gpu_held_gb,mt),
+        swapGb:p.swap_free_gb,shmemGb:p.shmem_gb,gpuheldGb:p.gpu_held_gb})}); }
+    else { o.step=body.step_s; (body.points||[]).forEach(function(p){o.pts.push({t:p[0],temp:p[1],st:p[2],gpu:p[3],cpu:p[4],ram:p[5],
+        swap:p.length>7?p[7]:null,psi:p.length>8?p[8]:null,shmem:p.length>9?p[9]:null,gpuheld:p.length>10?p[10]:null})}); }
+    return o;
+  }
+  function gapLimit(o){ return o.step?o.step*2.5:25; }   /* live HELM history is 0.1-10 s apart; >25 s = real gap */
+  function draw(){
+    var cv=$('tcCanvas'); if(!cv||!cv.offsetWidth)return;
+    var wrap=cv.parentElement,dpr=window.devicePixelRatio||1,w=Math.floor(wrap.clientWidth),h=Math.floor(wrap.clientHeight);
+    if(cv.width!==Math.floor(w*dpr)||cv.height!==Math.floor(h*dpr)){cv.width=Math.floor(w*dpr);cv.height=Math.floor(h*dpr)}
+    var ctx=cv.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+    var mut=css('--mut')||'#8b949e',bd=css('--bd')||'#30363d',red=css('--red')||'#f85149',org=css('--org')||'#d29922',blu=css('--blu')||'#58a6ff';
+    var o=payload, pts=o?o.pts:[], th=o?o.th:{};
+    var pad={l:30,r:32,t:8,b:18},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b,now=Date.now()/1000;
+    var temps=pts.map(function(p){return p.temp}).filter(function(v){return v!=null}).map(Number);
+    var tMin=Math.floor(Math.min.apply(null,[70].concat(temps))/10)*10-5,tMax=Math.max.apply(null,[100,th.red!=null?Number(th.red)+4:100].concat(temps));
+    var tx=function(t){return pad.l+pw*(1-Math.max(0,Math.min(win,now-t))/win)};
+    var ty=function(v){return pad.t+ph*(1-(Number(v)-tMin)/Math.max(1,tMax-tMin))};
+    var py=function(v){return pad.t+ph*(1-Math.max(0,Math.min(100,Number(v)))/100)};
+    ctx.font='10px Arial';ctx.lineWidth=1;ctx.fillStyle=mut;
+    [30,40,50,60,70,80,90,100].forEach(function(v){if(v<tMin||v>tMax)return;var y=ty(v);ctx.strokeStyle=bd;ctx.setLineDash([2,3]);ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillText(String(v),3,y+3)});
+    [['yellow',mut],['orange',org],['red',red]].forEach(function(z){var v=th[z[0]];if(v==null||v<tMin||v>tMax)return;var y=ty(v);ctx.strokeStyle=z[1];ctx.setLineDash([5,3]);ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke()});
+    ctx.setLineDash([]);ctx.fillStyle=mut;
+    for(var i=0;i<=4;i++){var sec=win*(1-i/4),x=pad.l+pw*i/4;ctx.textAlign=i===0?'left':(i===4?'right':'center');ctx.fillText(i===4?'now':'-'+lbl(Math.round(sec)),x,h-4)}
+    ctx.textAlign='left';ctx.fillText('100%',w-pad.r+3,pad.t+8);ctx.fillText('0',w-pad.r+3,h-pad.b);
+    var gl=o?gapLimit(o):5;
+    function seg(key,yfn,colorFn,lw,dash){ctx.lineWidth=lw;ctx.setLineDash(dash||[]);
+      for(var i=1;i<pts.length;i++){var a=pts[i-1],b=pts[i];
+        if(a[key]==null||b[key]==null||b.t-a.t>gl)continue;      // gap: no line, never 0
+        ctx.strokeStyle=colorFn(b);ctx.beginPath();ctx.moveTo(tx(a.t),yfn(a[key]));ctx.lineTo(tx(b.t),yfn(b[key]));ctx.stroke()}
+      if(pts.length===1&&pts[0][key]!=null){ctx.fillStyle=colorFn(pts[0]);ctx.fillRect(tx(pts[0].t)-1.5,yfn(pts[0][key])-1.5,3,3)}
+      ctx.setLineDash([])}
+    /* HELM-292 memory series: bright magenta (#ff2bd6 / #ff8df0), a hue no other series on this page uses.
+       swap free = solid, PSI = dashed, Shmem = dotted (light), GPU-held = solid (light). */
+    seg('gpuheld',py,function(){return '#ff8df0'},1.4);seg('shmem',py,function(){return '#ff8df0'},1.2,[2,3]);
+    seg('psi',py,function(){return '#ff2bd6'},1.4,[5,3]);seg('swap',py,function(){return '#ff2bd6'},1.8);
+    seg('ram',py,function(){return '#2dd4bf'},1.2);seg('cpu',py,function(){return '#a371f7'},1.2);
+    seg('gpu',py,function(){return blu},1.6);seg('temp',ty,function(p){return zoneCol(p.st)},2);
+    if(!pts.length){ctx.fillStyle=mut;ctx.font='12px Arial';ctx.fillText(err?'thermal history unavailable: '+err:'waiting for thermal history…',pad.l+10,pad.t+ph/2)}
+  }
+  function readouts(){
+    var o=payload,p=o&&o.pts.length?o.pts[o.pts.length-1]:null,age=$('tcAge');
+    if(!p){age.textContent='data age – (no data)';age.className='tchart-age stale';return}
+    $('tcTemp').textContent=num(p.temp,'°C');$('tcTemp').className='tv tnum '+thermalZone(p.temp==null?null:p.st);
+    $('tcGpu').textContent=num(p.gpu,'%');$('tcCpu').textContent=num(p.cpu,'%');$('tcRam').textContent=num(p.ram,'%');
+    /* HELM-292: GB when the live source carries them, else % of total (collector files) */
+    var gb=function(v){return v==null?null:(Math.round(Number(v)*10)/10).toFixed(1)+' GB'};
+    $('tcSwap').textContent=p.swapGb!=null?gb(p.swapGb):num(p.swap,'%');
+    $('tcPsi').textContent=p.psi==null?'–':(Math.round(Number(p.psi)*10)/10)+'%';
+    $('tcShmem').textContent=p.shmemGb!=null?gb(p.shmemGb):num(p.shmem,'%');
+    $('tcGpuHeld').textContent=p.gpuheldGb!=null?gb(p.gpuheldGb):num(p.gpuheld,'%');
+    var a=Date.now()/1000-p.t,lim=win<=240?10:(o.step||30)*3;
+    age.textContent='data age '+fmtAge(Math.max(0,a))+(a>lim?' · STALE':'');age.className='tchart-age'+(a>lim?' stale':'');
+    var n=$('tcNote');n.textContent=o.step?'1 pt = '+(o.step>=60?o.step/60+' min':o.step+' s')+' (max temp, mean %)':'live HELM history';
+  }
+  async function refresh(){
+    var card=$('thermalChartCard'); if(card&&card.classList.contains('collapsed'))return;
+    var my=++seq,r=win;
+    try{
+      var body=r<=240?await g('thermal-history?window_s='+r+'&max_points=240'):await (async function(){var x=await fetch('/thermal_'+FILE[r]+'.json',{cache:'no-store'});if(!x.ok)throw new Error('collector file '+x.status);return x.json()})();
+      if(my!==seq)return;
+      payload=norm(r,body);err=null;
+    }catch(e){if(my!==seq)return;err=e&&e.message||'error'}
+    readouts();draw();
+  }
+  function setRange(v){win=v;lastF=Date.now();$('tcTag').textContent=LBL[v];try{localStorage.setItem(RK,String(v))}catch(_){}payload=null;err=null;refresh()}
+  sel.addEventListener('change',function(){setRange(parseInt(sel.value,10))});
+  $('tcTag').textContent=LBL[win];
+  window.addEventListener('resize',draw);
+  document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('#thermalChartCard .sec-toggle'))setTimeout(refresh,0)});
+  refresh();lastF=Date.now();setInterval(function(){if(win<=240||Date.now()-lastF>=30000){lastF=Date.now();refresh()}else{readouts()}},2500);
+})();
+helmInitCollapse();
+</script>
+<script>
+/* HELM-196 Backlog by app. Self-contained: own fetches, own timer, cannot break tick(). */
+(function(){
+ const e=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+ const age=s=>s<90?Math.round(s)+'s':s<5400?Math.round(s/60)+'m':(s/3600).toFixed(1)+'h';
+ async function bl(){
+  const body=document.getElementById('blBody'), meta=document.getElementById('blMeta'); if(!body)return;
+  let b=null, h=null, berr=null;
+  try{const r=await fetch('/backlog.json',{cache:'no-store'});if(!r.ok)throw new Error('backlog.json '+r.status);b=await r.json();}catch(x){berr=x.message}
+  try{const r=await fetch('/api/requests-by-priority',{cache:'no-store'});if(r.ok)h=(await r.json()).by_priority||null;}catch(x){}
+  if(!b){body.innerHTML='<tr><td colspan="5" class="bad">unknown (error): '+e(berr)+'</td></tr>';meta.textContent='';return;}
+  const now=Date.now()/1000, stale=now-b.generated_at;
+  meta.textContent='· poller output '+age(stale)+' old'+(stale>180?' — STALE (poller not running?)':'');
+  const rows=(b.apps||[]).slice().sort((x,y)=>x.helm_priority-y.helm_priority||x.app.localeCompare(y.app));
+  let lastPx=null;
+  body.innerHTML=rows.map(a=>{
+   const px='P'+a.helm_priority, first=px!==lastPx; lastPx=px;
+   const hp=h&&h[px]; const inh=first?(hp?(hp.inflight+' / '+hp.waiting):'<span class="mut">unknown</span>'):'';
+   let cnt;
+   if(a.status==='ok'&&a.backlog!=null&&stale<=180) cnt='<b>'+Number(a.backlog).toLocaleString()+'</b> <span class="mut">'+e(a.unit)+'</span>';
+   else if(a.status==='not_wired') cnt='<span class="mut">not wired</span>';
+   else cnt='<span class="bad">unknown (error)</span>';
+   const ttl=(a.error||a.note||'');
+   const ag=a.measured_at?age(now-a.measured_at):'–';
+   return '<tr style="border-top:1px solid var(--bd)" title="'+e(ttl)+'"><td>'+(first?'<b>'+px+'</b>':'')+'</td><td>'+e(a.app)+'</td><td>'+inh+'</td><td>'+cnt+'</td><td class="mut">'+ag+'</td></tr>';
+  }).join('');
+ }
+ bl();setInterval(bl,30000);
+})();
+</script>
+<script src="outbound-panel.js"></script>
+<script>try{OutboundPanel.mount(document.getElementById('outbound'),{mode:'summary'})}catch(e){}</script>
+</body></html>

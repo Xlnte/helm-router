@@ -1,0 +1,17 @@
+# HELM-72 (20260703): boot-race guard for the docker-bridge listener (172.19.0.1).
+# Written when helm-proxy was a USER unit and docker.service a SYSTEM unit in a different
+# manager, so a literal `After=docker.service` could not order against it; kept as a guard. Instead we
+# poll for the docker bridge IP for up to 30s before start, then ALWAYS exit 0 so
+# the loopback :18790 listener (the sole routing authority) starts even
+# if the bridge IP never appears. In-process bounded retry (_bring_up_bridge) is
+# the authoritative self-heal; this is belt-and-suspenders at the unit level.
+# PORTABILITY NOTE (HELM-329 L6): 172.19.0.1 is the reference deployment's docker bridge address.
+# On a box without that bridge the loop waits up to 30 s once at start and then exits 0, so the
+# drop-in is harmless; edit the address to your own bridge, or delete this drop-in if HELM does
+# not listen on a docker bridge. It never blocks start-up.
+[Unit]
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do ip -o -4 addr show 2>/dev/null | grep -q " 172\\.19\\.0\\.1/" && break; sleep 1; done; exit 0'
