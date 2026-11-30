@@ -1,5 +1,5 @@
 # Helm v1.0 — GPU-aware inference routing for OpenClaw
-# Config file: /srv/helm/config/helm.conf  (INFRA-464, 20261019; was <old-home>/helm.conf)
+# Config file: $HELM_CONFIG_DIR/helm.conf (default <install dir>/config/helm.conf; INFRA-464, HELM-495)
 # Read by: helm-proxy-v2.py (HELM_CONF), scripts/helm-digest.sh. Hot-reload: GET /reload.
 # NO SECRETS IN THIS FILE: tokens live in <secrets-dir>/helm-proxy.env.
 GPU_THRESHOLD=50

@@ -8,7 +8,7 @@ protection, semantic model names and an opt-in, gated cloud fallback.
 It was built to keep one shared GPU box (a 128 GB unified-memory workstation running many agents, pipelines and
 embedding jobs at once) responsive and crash-free, and it has run that box in production since mid-2026.
 
-- Version **4.1** (4.0 was the first public release). License **Apache-2.0**.
+- Version **4.2** (4.0 was the first public release). License **Apache-2.0**.
 - Python 3.12+, one runtime dependency (`pyyaml`). Linux only (reads `/proc` and `/sys`).
 - Not related to Helm, the Kubernetes package manager.
 

@@ -20,6 +20,7 @@ from lib import helm_lounge as hl  # noqa: E402
 
 import test_helm148_cloud_gate as H  # noqa: E402
 from _proxy_paths import add_proxy_paths  # noqa: E402
+from _clock import whole_second_now  # noqa: E402  HELM-495 C9
 
 _SRC = _REPO / "helm-proxy-v2.py"
 _TREE = ast.parse(_SRC.read_text())
@@ -308,7 +309,7 @@ def test_unattainable_hold_raises_alarm_after_600s():
                 "evictable": [], "pending_bytes": 0}) is False
     assert att({"action": "defer", "reason": "no_fit", "blocking": [], "evictable": ["m"]}) is True
     assert att({"action": "defer", "reason": "psi_high"}) is True           # transient gate
-    now = float(round(time.monotonic()))   # HELM-494 C6: whole-second base; (now+1)-(now-599) can be 599.999... < 600
+    now = whole_second_now()   # HELM-494 C6: whole-second base; (now+1)-(now-599) can be 599.999... < 600
     old, young = _entry(ns, 2, 1, ticket="old"), _entry(ns, 2, 2, ticket="young")
     old.update(attainable=False, since=now - 601)
     young.update(attainable=False, since=now - 599)

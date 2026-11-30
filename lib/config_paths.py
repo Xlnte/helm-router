@@ -63,6 +63,12 @@ def log_dir(environ: Optional[Mapping[str, str]] = None) -> str:
     return os.path.dirname(log) or "."   # a bare file name is written in the working directory; so are its siblings
 
 
+def route_log(environ: Optional[Mapping[str, str]] = None) -> str:
+    """HELM-495: the route log readers should open: HELM_LOG, else DEFAULT_LOG_DIR/route.jsonl."""
+    env = os.environ if environ is None else environ
+    return (env.get("HELM_LOG") or "").strip() or os.path.join(DEFAULT_LOG_DIR, "route.jsonl")
+
+
 def legacy_config_dir(environ: Optional[Mapping[str, str]] = None) -> str:
     """The legacy config directory from HELM_LEGACY_CONFIG_DIR, or "" (disabled) when unset/blank."""
     env = os.environ if environ is None else environ

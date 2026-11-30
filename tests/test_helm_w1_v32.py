@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _clock import whole_second_now  # noqa: E402  HELM-495 C9
 
 _ROOT = Path(__file__).resolve().parent.parent
 _SRC = _ROOT / "helm-proxy-v2.py"
@@ -606,7 +607,7 @@ def test_s18_thresholds_are_tunables_and_off_switches_work(mf):
 
 
 def test_s18_candidates_idle_non_memory_first_never_protected_or_inflight(mf):
-    now = float(round(time.monotonic()))   # HELM-494: whole-second base, as HELM-430: with a fractional t0, (t0+21)-(t0+1) can be 19.999... < SUSTAIN_S
+    now = whole_second_now()   # HELM-494: whole-second base, as HELM-430: with a fractional t0, (t0+21)-(t0+1) can be 19.999... < SUSTAIN_S
     mf["_memfit_note_use"](_t292.HEAVY, 5, now=now - 600)
     mf["_memfit_note_use"]("big", 5, now=now - 100)
     mf["_WAITING_ROOM"].inflight[mf["_isolation_model_key"](_t292.GEMMA)] = 1     # in flight: never a candidate

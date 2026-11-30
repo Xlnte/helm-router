@@ -21,7 +21,9 @@ HELM_URL="${HELM_URL:-http://127.0.0.1:18790/route}"
 # INFRA-464 (20261019): config lives in HELM_CONFIG_DIR. HELM_LEGACY_CONFIG_DIR (unset = off) names a
 # one-release fallback directory for installs that still keep helm.conf in an old location.
 HELM_LEGACY_CONFIG_DIR="${HELM_LEGACY_CONFIG_DIR:-}"
-HELM_CONFIG_DIR="${HELM_CONFIG_DIR:-/srv/helm/config}"
+# HELM-495: default config dir is <install dir>/config (this script lives in <install dir>/scripts).
+_HELM_HOME="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+HELM_CONFIG_DIR="${HELM_CONFIG_DIR:-$_HELM_HOME/config}"
 HELM_CONF="${HELM_CONF:-$HELM_CONFIG_DIR/helm.conf}"
 HELM_ROUTES="${HELM_ROUTES:-$HELM_CONFIG_DIR/helm-routes.yaml}"
 [ -r "$HELM_CONF" ] || { [ -n "$HELM_LEGACY_CONFIG_DIR" ] && [ -r "$HELM_LEGACY_CONFIG_DIR/helm.conf" ] && HELM_CONF="$HELM_LEGACY_CONFIG_DIR/helm.conf"; }

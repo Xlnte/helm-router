@@ -207,8 +207,8 @@ def test_caller_cannot_forge_the_wait(ns):
 def test_chain_with_two_admissions_sums_waits_last_outcome_wins(ns):
     payload = {}
     now = time.monotonic()
-    ns["_wr_wait_record"](payload, now - 0.100, True)
-    ns["_wr_wait_record"](payload, now - 0.250, False)
+    ns["_wr_wait_record"](payload, now - 0.100, True)   # real-clock: the code under test reads time.monotonic() itself
+    ns["_wr_wait_record"](payload, now - 0.250, False)   # real-clock: the code under test reads time.monotonic() itself
     fields = ns["_wr_wait_fields"](payload)
     assert fields["wr_admit"] == "timeout"
     assert 340 <= fields["wr_wait_ms"] < 600, fields

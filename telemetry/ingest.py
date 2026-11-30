@@ -13,8 +13,13 @@ import psycopg2, psycopg2.extras
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dsn import find_dsn  # noqa: E402
+# HELM-495: the route-log default comes from lib/config_paths (HELM_LOG, else the default log dir).
+_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(1, _ROOT)   # after telemetry/ (it keeps first claim on module names), before site-packages
+from lib import config_paths as _config_paths  # noqa: E402
 
-LOG = os.environ.get("HELM_LOG", "/var/log/helm/route.jsonl")
+LOG = _config_paths.route_log()   # HELM-495: HELM_LOG, else <default log dir>/route.jsonl
 SRC = "route.jsonl"
 
 def pgurl():

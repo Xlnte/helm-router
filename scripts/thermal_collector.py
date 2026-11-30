@@ -10,7 +10,8 @@ Writes are atomic (tmp + rename). Does not throttle, gate or alter HELM in any w
 import json, os, time, urllib.request
 
 HELM = os.environ.get("HELM_URL", "http://127.0.0.1:18790")
-OUT = os.environ.get("THERMAL_OUT_DIR", "/srv/helm/status")
+# HELM-495: default <install dir>/status, not a fixed path.
+OUT = os.environ.get("THERMAL_OUT_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "status")
 STEP_S = 30
 KEEP_S = 48 * 3600
 RAW = os.path.join(OUT, "thermal_history.jsonl")

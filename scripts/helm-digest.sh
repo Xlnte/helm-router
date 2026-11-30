@@ -29,13 +29,15 @@ set -o pipefail
 # INFRA-464 (20261019): config lives in HELM_CONFIG_DIR. HELM_LEGACY_CONFIG_DIR (unset = off) names a
 # one-release fallback directory for installs that still keep helm.conf in an old location.
 HELM_LEGACY_CONFIG_DIR="${HELM_LEGACY_CONFIG_DIR:-}"
-HELM_CONFIG_DIR="${HELM_CONFIG_DIR:-/srv/helm/config}"
+# HELM-495: default config dir is <install dir>/config (this script lives in <install dir>/scripts).
+_HELM_HOME="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+HELM_CONFIG_DIR="${HELM_CONFIG_DIR:-$_HELM_HOME/config}"
 HELM_CONF="${HELM_CONF:-$HELM_CONFIG_DIR/helm.conf}"
 [ -r "$HELM_CONF" ] || { [ -n "$HELM_LEGACY_CONFIG_DIR" ] && [ -r "$HELM_LEGACY_CONFIG_DIR/helm.conf" ] && HELM_CONF="$HELM_LEGACY_CONFIG_DIR/helm.conf" && echo "helm-digest: DEPRECATED config path $HELM_CONF in use (INFRA-464)" >&2; }
 # HELM-258: must be EXPORTED — the inline python below reads it from the environment.
 # The unexported form fell back to /tmp/helm.log (gone since HELM-106) and the digest
 # printed "helm.log missing" every night.
-export HELM_LOG="${HELM_LOG:-/var/log/helm/route.jsonl}"
+export HELM_LOG="${HELM_LOG:-/var/log/helm/route.jsonl}"   # = lib/config_paths.DEFAULT_LOG_DIR/route.jsonl (HELM-495)
 # Repo root this script belongs to (so the test can run the branch copy, not /srv/helm).
 export HELM_ROOT="${HELM_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 

@@ -33,12 +33,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
+from lib import config_paths as _config_paths
+
 # Mirror of helm-proxy-v2.py ``_LIVE_EVENT_TYPES``: the events that mean "one
 # request completed through HELM". helm-proxy-v2.py is an 11k-line script, not
 # an importable package, so the tuple is copied; keep the two in step.
 COMPLETION_EVENTS = ("route", "legacy_route", "legacy_generate", "embed", "classify")
 
-DEFAULT_LOG_PATH = "/var/log/helm/route.jsonl"
+DEFAULT_LOG_PATH = os.path.join(_config_paths.DEFAULT_LOG_DIR, "route.jsonl")   # HELM-495
 
 # Cheap pre-filter so a 160 MB week-end file is not json.loads()ed line by line:
 # pull the ISO timestamp out of the raw line and compare as text first.

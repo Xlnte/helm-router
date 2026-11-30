@@ -186,7 +186,7 @@ def test_wr_deadline_outcome_takes_no_slot():
     room = ns["WaitingRoom"](cap=1)
     assert room.admit("m", 2) is True                      # the one slot is taken
     t0 = time.monotonic()
-    out = room.admit("m", 5, deadline_mono=t0 + 0.15, seq_out={})
+    out = room.admit("m", 5, deadline_mono=t0 + 0.15, seq_out={})   # real-clock: the code under test reads time.monotonic() itself
     assert out == "deadline"                               # a string: callers test it explicitly
     snap = room.snapshot()
     assert (snap["inflight"], snap["waiting"], snap["deadline_total"]) == ({"m": 1}, 0, 1)

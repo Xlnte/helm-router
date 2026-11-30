@@ -163,13 +163,27 @@ def test_log_dir_follows_helm_log():
 
 
 def test_no_fixed_install_path_in_code_defaults():
-    """HELM-494 L1/L2/L3: no code default names /srv/helm or /var/log/helm except DEFAULT_LOG_DIR."""
+    """HELM-494 L1/L2/L3, HELM-495 A1: no code default in any shipped Python file names /srv/helm or
+    /var/log/helm except lib/config_paths.DEFAULT_LOG_DIR; in shell scripts only helm-digest.sh's HELM_LOG default."""
     import re
+    import subprocess
     root = Path(__file__).resolve().parents[1]
+    tracked = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True).stdout.split()
+    if not tracked:   # not a git checkout (e.g. an unpacked archive): scan the tree
+        tracked = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()]
+    py = [r for r in tracked if r.endswith(".py") and not r.startswith(("tests/", "telemetry/tests/"))]
+    sh = [r for r in tracked if r.startswith("scripts/") and r.endswith(".sh")]
+    assert "helm-proxy-v2.py" in py and "lib/config_paths.py" in py
     hits = []
-    for rel in ("helm-proxy-v2.py", "lib/config_paths.py", "lib/helm_search/config.py", "helm_monitor/config.py"):
+    for rel in py:
         for n, line in enumerate((root / rel).read_text().splitlines(), 1):
             code = line.split("#", 1)[0]
             if re.search(r'["\'](/srv/helm|/var/log/helm)[/"\']', code) and "DEFAULT_LOG_DIR =" not in code:
+                hits.append(f"{rel}:{n}")
+    for rel in sh:
+        for n, line in enumerate((root / rel).read_text().splitlines(), 1):
+            code = line.split("#", 1)[0] if not line.lstrip().startswith("#") else ""
+            if re.search(r"/srv/helm|/var/log/helm", code) and not (
+                    rel == "scripts/helm-digest.sh" and code.startswith('export HELM_LOG="${HELM_LOG:-/var/log/helm/')):
                 hits.append(f"{rel}:{n}")
     assert hits == [], hits

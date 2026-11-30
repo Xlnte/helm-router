@@ -32,7 +32,8 @@ import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
 
-BASE_DIR = os.environ.get("HELM_ATTRIB_DIR", "/srv/helm/attrib")  # HELM-320: env-driven, same default
+# HELM-320: env-driven. HELM-495: default is this file's directory, not a fixed path.
+BASE_DIR = os.environ.get("HELM_ATTRIB_DIR") or os.path.dirname(os.path.realpath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "attrib.db")
 LOG_DIR = os.path.join(BASE_DIR, "logs")
 JSONL_PATH = os.path.join(LOG_DIR, "attrib.jsonl")

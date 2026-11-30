@@ -112,16 +112,15 @@ ISO_BEFORE=$(stat -c %Y.%s /srv/helm/config/helm-isolation.json 2>/dev/null || e
 (
   cd "$T/helm" || exit 1
   set -a; . "$T/etc/helm-proxy.env"; set +a
-  env HELM_CONFIG_DIR="$T/helm/config" HELM_CONF="$CONF" HELM_LOG="$T/log/route.jsonl" \
+  # HELM-495 A4: started the way a stranger would: the script itself, no pre-import, no PYTHONPATH and no
+  # per-file path variables, so the run proves L1 (lib/ from this install) and L2 (defaults follow the
+  # install dir, HELM_CONFIG_DIR and HELM_LOG). PYTHONVERBOSE logs where every module was loaded from.
+  env -u PYTHONPATH HELM_CONFIG_DIR="$T/helm/config" HELM_LOG="$T/log/route.jsonl" \
       HELM_PROXY_PORT="$PORT" OLLAMA_HOST=127.0.0.1 OLLAMA_PORT=1 \
-      HELM_ISOLATION_STATE="$T/data/helm-isolation.json" HELM_THERMAL_INCIDENT_DIR="$T/log/thermal-incidents" \
-      HELM_LOUNGE_SPOOL_PATH="$T/log/lounge-spool.jsonl" HELM_CLOUD_APPROVAL_DIR="$T/data/cloud-approvals" \
-      HELM73_INCIDENT_LOG="$T/log/ollama-incidents.jsonl" HELM73_ENABLED=false \
+      HELM73_ENABLED=false \
       HELM_MEMRELIEF_ENABLED=false HELM_RESIDENCY_ENABLED=false HELM_CONTIG_ENABLED=false \
-      HELM_CONTIG_FLUSH_ENABLED=false HELM_BRIDGE_BIND= PYTHONPATH="$T/helm" \
-      "$PY" -c "import sys, runpy; sys.path.insert(0, '$T/helm'); import lib, lib.config_paths; \
-assert lib.__file__.startswith('$T/helm/'), lib.__file__; runpy.run_path('helm-proxy-v2.py', run_name='__main__')" \
-      >"$T/log/proxy.log" 2>&1 &
+      HELM_CONTIG_FLUSH_ENABLED=false HELM_BRIDGE_BIND= PYTHONVERBOSE=1 \
+      "$PY" helm-proxy-v2.py >"$T/log/proxy.log" 2>&1 &
   echo $! > "$T/pid"
 )
 PID=$(cat "$T/pid")
@@ -141,6 +140,9 @@ check "listener on loopback only"               grep -q '"bind": *"127.0.0.1"' "
 check "no legacy config-path warning"           sh -c "! grep -q 'DEPRECATED config path' '$T/log/proxy.log' '$T/log/route.jsonl'"
 check "no live backend probed (no channels_configured)" sh -c "! grep -q '\"channels_configured\"' '$T/log/proxy.log' '$T/log/route.jsonl'"
 check "no Traceback in proxy.log"               sh -c "! grep -q Traceback '$T/log/proxy.log'"
+check "lib/ loaded from this install (L1)"      grep -q "$T/helm/lib/config_paths.py" "$T/log/proxy.log"
+check "nothing imported from /srv/helm (L1)"   sh -c "! grep -q 'code object from .*/srv/helm/' '$T/log/proxy.log'"
+check "no PermissionError: defaults stay in the temp install (L2)" sh -c "! grep -q PermissionError '$T/log/proxy.log' '$T/log/route.jsonl'"
 check "live isolation state untouched"          test "$(stat -c %Y.%s "$LIVE_ISO" 2>/dev/null || echo absent)" = "$ISO_BEFORE"
 kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; PID=
 check "proxy stopped cleanly"                   sh -c "! curl -sf 'http://127.0.0.1:$PORT/healthz'"

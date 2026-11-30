@@ -47,7 +47,8 @@ from datetime import datetime, timezone
 import psycopg2
 import psycopg2.extras
 
-OUT = os.environ.get("HELM_NULL_EVENTS_OUT", "/srv/helm/status/null_events.json")  # HELM-320: env-driven, same default
+# HELM-320: env-driven. HELM-495: default beside this file, not a fixed path.
+OUT = os.environ.get("HELM_NULL_EVENTS_OUT") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "null_events.json")
 # HELM's own centralized secret file (FORGE_SECRET_ENV_STANDARD §2). Migrated 20260829
 # off the old shared <ops-tree>/metrics/.env POSTGRES_URL read — same credential,
 # registered in <secrets-dir>/manifest.yaml under the variable named by HELM_TELEMETRY_DSN_VAR. helm-null-events.service runs as root, which can read

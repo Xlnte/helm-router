@@ -1,5 +1,21 @@
 # HELM changelog
 
+## 4.2 (20261129) - add-ons follow the install too (HELM-495)
+
+- **Optional add-ons derive their paths** from `lib/config_paths` instead of the reference machine:
+  `status/null_events.py`, `status/outbound_snapshot.py`, `attrib/helm_attrib.py`, `scripts/thermal_collector.py`,
+  `telemetry/ingest.py`, `telemetry/caller_registry_check.py`, `helm_monitor/route_volume.py`,
+  `scripts/helm-warm.sh`, `scripts/helm-digest.sh`. New `config_paths.route_log()` (HELM_LOG, else
+  `/var/log/helm/route.jsonl`). On an install at `/srv/helm` every path is unchanged.
+- **The fresh-box test proves it:** the proxy now starts as `python3 helm-proxy-v2.py` with no pre-import,
+  no `PYTHONPATH` and no per-file path variables, and the test checks from the import log that `lib/` came from
+  the temporary install (43 checks).
+- **Test clock guard:** `tests/_clock.whole_second_now()` and `tests/test_clock_lint.py`, which fails on a
+  fractional `time.monotonic()` base used for exact window arithmetic (the HELM-430/HELM-494 flake) unless the
+  line is marked `# real-clock`.
+- The installer's foreground start command no longer sets `PYTHONPATH`; `helm.conf.example` header names
+  `$HELM_CONFIG_DIR`.
+
 ## 4.1 (20261129) - paths follow the install (HELM-494)
 
 Follow-ups from the 4.0 release review.

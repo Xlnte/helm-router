@@ -29,13 +29,14 @@ from datetime import datetime, timedelta, timezone
 
 import yaml
 
-ROUTE_LOG = os.environ.get("HELM_LOG_PATH", "/var/log/helm/route.jsonl")
-APPS_YAML = os.environ.get("HELM_APPS_YAML", "/srv/helm/config/helm-apps.yaml")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from lib import config_paths as _config_paths  # noqa: E402  HELM-495
 from lib.config_paths import resolve as _resolve_cfg  # noqa: E402  INFRA-464
+ROUTE_LOG = os.environ.get("HELM_LOG_PATH") or _config_paths.route_log()   # HELM-495: then HELM_LOG
+APPS_YAML = os.environ.get("HELM_APPS_YAML") or os.path.join(_config_paths.config_dir(), "helm-apps.yaml")   # HELM-495
 PRIORITIES_YAML = _resolve_cfg("HELM_PRIORITIES", "helm-priorities.yaml")
 REPORT_PATH = os.environ.get(
-    "CALLER_CHECK_REPORT", "/var/log/helm/caller_registry_check.jsonl")
+    "CALLER_CHECK_REPORT") or os.path.join(_config_paths.log_dir(), "caller_registry_check.jsonl")   # HELM-495
 WINDOW_HOURS = int(os.environ.get("CALLER_CHECK_WINDOW_HOURS", "24"))
 # Deliberately-accepted caller tokens (comma-separated). Reported, never counted
 # as findings. Empty by default: acceptance is an explicit operator decision

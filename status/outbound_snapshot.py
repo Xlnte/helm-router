@@ -26,12 +26,18 @@ import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
 
+# HELM-495: defaults come from lib/config_paths (install dir, HELM_CONFIG_DIR, HELM_LOG), never a fixed path.
+_HELM_HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if _HELM_HOME not in sys.path:
+    sys.path.insert(0, _HELM_HOME)
+from lib import config_paths as _config_paths  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("HELM_OUTBOUND_OUT", os.path.join(HERE, "outbound.json"))
 SOURCES_PATH = os.environ.get(
     "HELM_OUTBOUND_SOURCES",
     os.path.join(os.path.dirname(HERE), "config", "outbound-sources.yaml"))
-HELM_CONF = os.environ.get("HELM_CONF", "/srv/helm/config/helm.conf")
+HELM_CONF = os.environ.get("HELM_CONF") or os.path.join(_config_paths.config_dir(), "helm.conf")   # HELM-495
 DSN_VAR = "HELM_OUTBOUND_RO_DSN"
 FLAG = "HELM_OUTBOUND_PANEL_ENABLED"
 
